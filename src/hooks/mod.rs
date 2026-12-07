@@ -88,6 +88,14 @@ pub async fn run_hook(agent: &str, reset: bool, cfg: &Config) -> Result<i32, Str
         .unwrap_or("default-hook-session")
         .to_string();
 
+    let model_name = payload
+        .get("modelName")
+        .or_else(|| payload.get("model"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("auto"))
+        .map(String::from);
+
     if reset {
         let state_path = hook_state_path(&conversation_id);
         if state_path.exists() {
@@ -99,6 +107,7 @@ pub async fn run_hook(agent: &str, reset: bool, cfg: &Config) -> Result<i32, Str
             session_id: format!("hook-{}", short_sha256(conversation_id.as_bytes())),
             agent: agent.to_string(),
             protocol: "hook".to_string(),
+            model: model_name,
             turn_index: 0,
             call_id: "pre-compact".into(),
             file_path: "(session compaction)".into(),
@@ -275,6 +284,7 @@ pub async fn run_hook(agent: &str, reset: bool, cfg: &Config) -> Result<i32, Str
         session_id: format!("hook-{}", short_sha256(conversation_id.as_bytes())),
         agent: agent.to_string(),
         protocol: "hook".to_string(),
+        model: model_name,
         turn_index: turn,
         call_id,
         file_path,

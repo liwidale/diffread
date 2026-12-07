@@ -101,11 +101,20 @@ main() {
     fi
   fi
 
+  local proxy_was_running=0
+  if curl -fsS --max-time 1 "http://127.0.0.1:4789/_diffread/health" >/dev/null 2>&1; then
+    proxy_was_running=1
+  fi
+
   mkdir -p "$INSTALL_DIR"
   tar -xzf "$tmpdir/$archive" -C "$tmpdir"
   install -m 755 "$tmpdir/diffread" "$INSTALL_DIR/diffread"
 
   echo "Installed diffread ${version} to $INSTALL_DIR/diffread"
+  if [ "$proxy_was_running" -eq 1 ]; then
+    "$INSTALL_DIR/diffread" service stop >/dev/null 2>&1 || true
+    "$INSTALL_DIR/diffread" service start >/dev/null 2>&1 && echo "Restarted background DiffRead proxy with ${version}" || true
+  fi
   ensure_path
   echo "Run \`diffread\` to open the interactive control center."
 }

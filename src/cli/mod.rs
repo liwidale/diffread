@@ -683,6 +683,21 @@ async fn run_stats(cfg: &Config, port: Option<u16>, as_json: bool) -> Result<i32
             snap.history.all_time.saved_tokens,
             snap.history.all_time.est_usd_saved,
         );
+        if !snap.history.by_agent.is_empty() {
+            let parts: Vec<String> = snap
+                .history
+                .by_agent
+                .iter()
+                .take(5)
+                .map(|a| {
+                    format!(
+                        "{} {} tok (${:.4})",
+                        a.agent, a.saved_tokens, a.est_usd_saved
+                    )
+                })
+                .collect();
+            println!("Agents:  {}", parts.join(" · "));
+        }
     }
     Ok(0)
 }

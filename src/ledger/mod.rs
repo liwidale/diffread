@@ -2,8 +2,8 @@ use crate::config::Config;
 use crate::engine::diff::{BaselineSnapshot, DiffDecision, PassThroughReason, evaluate_read};
 use crate::engine::normalize::{estimate_tokens, normalize_file_output};
 use crate::telemetry::{
-    ApiUsageSample, DashboardSnapshot, HistoryBucket, HistorySummary, ReadAction, ReadEvent,
-    SessionSummary, TurnSegment,
+    AgentHistoryBucket, ApiUsageSample, DashboardSnapshot, HistoryBucket, HistorySummary,
+    ReadAction, ReadEvent, SessionSummary, TurnSegment,
 };
 use chrono::{DateTime, Duration, Utc};
 use dashmap::DashMap;
@@ -45,6 +45,8 @@ struct SessionState {
     api_input_tokens: u64,
     api_cache_read_tokens: u64,
     api_cache_creation_tokens: u64,
+    last_model: Option<String>,
+    est_usd_saved: f64,
     last_active: DateTime<Utc>,
 }
 
@@ -71,6 +73,8 @@ impl SessionState {
             api_input_tokens: 0,
             api_cache_read_tokens: 0,
             api_cache_creation_tokens: 0,
+            last_model: None,
+            est_usd_saved: 0.0,
             last_active: Utc::now(),
         }
     }
@@ -120,10 +124,16 @@ pub struct TurnTransformOutcome {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct HistoryRecord {
     timestamp: DateTime<Utc>,
+    #[serde(default)]
+    agent: String,
+    #[serde(default)]
+    model: Option<String>,
     action: ReadAction,
     raw_tokens: u64,
     sent_tokens: u64,
     saved_tokens: u64,
+    #[serde(default)]
+    est_usd_saved: f64,
 }
 
 pub struct SessionLedger {
@@ -156,7 +166,10 @@ impl SessionLedger {
                 .is_some_and(|dir| dir.join("paused").exists());
         let initial_history = persist_dir
             .as_ref()
-            .map(|dir| load_and_prune_history(&dir.join("history.jsonl")))
+            .map(|dir| {
+                prune_old_hook_states(&dir.join("hooks"));
+                load_and_prune_history(&dir.join("history.jsonl"))
+            })
             .unwrap_or_default();
         Arc::new(Self {
             paused: AtomicBool::new(initial_paused),
@@ -303,6 +316,7 @@ impl SessionLedger {
                     session_id: session_id.to_string(),
                     agent: agent.to_string(),
                     protocol: protocol.to_string(),
+                    model: session.last_model.clone(),
                     turn_index: current_turn,
                     call_id: read.call_id.clone(),
                     file_path: read.path.clone(),
@@ -477,6 +491,10 @@ impl SessionLedger {
 
             session.sent_read_tokens += sent_tokens as u64;
             session.saved_tokens += saved_tokens as u64;
+            session.est_usd_saved += DashboardSnapshot::estimate_usd_saved_for_model(
+                saved_tokens as u64,
+                session.last_model.as_deref(),
+            );
 
             let event = ReadEvent {
                 id: self.next_event_id.fetch_add(1, Ordering::Relaxed),
@@ -484,6 +502,7 @@ impl SessionLedger {
                 session_id: session_id.to_string(),
                 agent: agent.to_string(),
                 protocol: protocol.to_string(),
+                model: session.last_model.clone(),
                 turn_index: current_turn,
                 call_id: read.call_id.clone(),
                 file_path: read.path.clone(),
@@ -557,6 +576,9 @@ impl SessionLedger {
             s.api_input_tokens += sample.input_tokens;
             s.api_cache_read_tokens += sample.cache_read_tokens;
             s.api_cache_creation_tokens += sample.cache_creation_tokens;
+            if let Some(m) = sample.model {
+                s.last_model = Some(m);
+            }
             s.last_active = Utc::now();
         }
     }
@@ -576,10 +598,17 @@ impl SessionLedger {
         let s = entry.value_mut();
         s.last_active = Utc::now();
         s.turns = s.turns.max(event.turn_index);
+        if let Some(ref m) = event.model {
+            s.last_model = Some(m.clone());
+        }
         s.reads_total += 1;
         s.raw_read_tokens += event.raw_tokens as u64;
         s.sent_read_tokens += event.sent_tokens as u64;
         s.saved_tokens += event.saved_tokens as u64;
+        s.est_usd_saved += DashboardSnapshot::estimate_usd_saved_for_model(
+            event.saved_tokens as u64,
+            event.model.as_deref().or(s.last_model.as_deref()),
+        );
         match event.action {
             ReadAction::Stub => {
                 s.reads_deduped += 1;
@@ -672,6 +701,11 @@ impl SessionLedger {
             .map(|t| t.iter().cloned().collect())
             .unwrap_or_default();
 
+        let est_usd_saved: f64 = self
+            .sessions
+            .iter()
+            .map(|e| e.value().est_usd_saved)
+            .fold(0.0, |acc, x| acc + x);
         let history = self.compute_history_summary();
 
         DashboardSnapshot {
@@ -688,7 +722,7 @@ impl SessionLedger {
             total_saved_tokens,
             savings_percent,
             runway_multiplier,
-            est_usd_saved: DashboardSnapshot::estimate_usd_saved(total_saved_tokens),
+            est_usd_saved,
             kv_verified_turns,
             kv_prefix_breaks,
             api_input_tokens,
@@ -712,6 +746,7 @@ impl SessionLedger {
         let seven_days_ago = now - Duration::days(7);
 
         let mut summary = HistorySummary::default();
+        let mut per_agent: HashMap<String, AgentHistoryBucket> = HashMap::new();
         if let Ok(guard) = self.history.lock() {
             for rec in guard.iter() {
                 accumulate_bucket(&mut summary.all_time, rec);
@@ -721,11 +756,33 @@ impl SessionLedger {
                 if rec.timestamp >= today_start {
                     accumulate_bucket(&mut summary.today, rec);
                 }
+                if !rec.agent.is_empty() {
+                    let b =
+                        per_agent
+                            .entry(rec.agent.clone())
+                            .or_insert_with(|| AgentHistoryBucket {
+                                agent: rec.agent.clone(),
+                                ..AgentHistoryBucket::default()
+                            });
+                    b.reads += 1;
+                    if matches!(rec.action, ReadAction::Stub | ReadAction::Diff) {
+                        b.deduped += 1;
+                    }
+                    b.saved_tokens += rec.saved_tokens;
+                    b.est_usd_saved += record_usd_saved(rec);
+                }
             }
         }
         finalize_bucket(&mut summary.today);
         finalize_bucket(&mut summary.last_7d);
         finalize_bucket(&mut summary.all_time);
+        let mut agents_vec: Vec<AgentHistoryBucket> = per_agent.into_values().collect();
+        agents_vec.sort_by(|a, b| {
+            b.saved_tokens
+                .cmp(&a.saved_tokens)
+                .then_with(|| a.agent.cmp(&b.agent))
+        });
+        summary.by_agent = agents_vec;
         summary
     }
 
@@ -733,10 +790,16 @@ impl SessionLedger {
         if !event.dry_run && event.action != ReadAction::CompactionReset {
             let rec = HistoryRecord {
                 timestamp: event.timestamp,
+                agent: event.agent.clone(),
+                model: event.model.clone(),
                 action: event.action.clone(),
                 raw_tokens: event.raw_tokens as u64,
                 sent_tokens: event.sent_tokens as u64,
                 saved_tokens: event.saved_tokens as u64,
+                est_usd_saved: DashboardSnapshot::estimate_usd_saved_for_model(
+                    event.saved_tokens as u64,
+                    event.model.as_deref(),
+                ),
             };
             if let Ok(mut h) = self.history.lock() {
                 h.push(rec.clone());
@@ -795,11 +858,20 @@ fn truncate_preview(text: &str, max_bytes: usize) -> String {
     format!("{}\n... (truncated)", &text[..end])
 }
 
+fn record_usd_saved(rec: &HistoryRecord) -> f64 {
+    if rec.est_usd_saved > 0.0 || rec.saved_tokens == 0 {
+        rec.est_usd_saved
+    } else {
+        DashboardSnapshot::estimate_usd_saved_for_model(rec.saved_tokens, rec.model.as_deref())
+    }
+}
+
 fn accumulate_bucket(bucket: &mut HistoryBucket, rec: &HistoryRecord) {
     bucket.reads += 1;
     bucket.raw_tokens += rec.raw_tokens;
     bucket.sent_tokens += rec.sent_tokens;
     bucket.saved_tokens += rec.saved_tokens;
+    bucket.est_usd_saved += record_usd_saved(rec);
     match rec.action {
         ReadAction::Stub => {
             bucket.deduped += 1;
@@ -819,7 +891,27 @@ fn finalize_bucket(bucket: &mut HistoryBucket) {
     } else {
         0.0
     };
-    bucket.est_usd_saved = DashboardSnapshot::estimate_usd_saved(bucket.saved_tokens);
+}
+
+fn prune_old_hook_states(hooks_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(hooks_dir) else {
+        return;
+    };
+    let max_age = std::time::Duration::from_secs(14 * 24 * 3600);
+    let now = std::time::SystemTime::now();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata()
+            && let Ok(modified) = meta.modified()
+            && let Ok(age) = now.duration_since(modified)
+            && age > max_age
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 fn load_and_prune_history(path: &Path) -> Vec<HistoryRecord> {

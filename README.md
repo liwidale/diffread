@@ -20,6 +20,10 @@
   <a href="LICENSE"><img src="https://shieldcn.dev/github/license/liwidale/diffread.svg?color=0a0a0a&labelTextColor=8f8f8f&valueColor=ffffff&logoColor=9df0f5" alt="License"></a>
 </p>
 
+<p align="center">
+  <img src=".github/assets/preview.png" width="800" alt="DiffRead live inspector">
+</p>
+
 Coding agents re-read the same source files across turns after running formatters, linters, tests or branch switches. Each repeated read injects thousands of duplicate tokens into the prompt and pushes sessions toward compaction. DiffRead sits locally between your coding agent and its model API, replacing repeated reads with a compact unchanged stub or a line-numbered unified diff while keeping every prior turn byte-identical so the provider KV cache stays intact.
 
 ## Contents

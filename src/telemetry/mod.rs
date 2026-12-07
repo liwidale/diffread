@@ -18,6 +18,8 @@ pub struct ReadEvent {
     pub session_id: String,
     pub agent: String,
     pub protocol: String,
+    #[serde(default)]
+    pub model: Option<String>,
     pub turn_index: usize,
     pub call_id: String,
     pub file_path: String,
@@ -94,10 +96,21 @@ pub struct HistoryBucket {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AgentHistoryBucket {
+    pub agent: String,
+    pub reads: u64,
+    pub deduped: u64,
+    pub saved_tokens: u64,
+    pub est_usd_saved: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct HistorySummary {
     pub today: HistoryBucket,
     pub last_7d: HistoryBucket,
     pub all_time: HistoryBucket,
+    #[serde(default)]
+    pub by_agent: Vec<AgentHistoryBucket>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -131,7 +144,75 @@ pub struct DashboardSnapshot {
 
 impl DashboardSnapshot {
     pub fn estimate_usd_saved(saved_tokens: u64) -> f64 {
-        // Blended standard input token rate (~$3.00 per 1M input tokens across frontier coding models).
-        (saved_tokens as f64 / 1_000_000.0) * 3.0
+        Self::estimate_usd_saved_for_model(saved_tokens, None)
+    }
+
+    pub fn estimate_usd_saved_for_model(saved_tokens: u64, model: Option<&str>) -> f64 {
+        let rate_per_million = match model.map(str::to_ascii_lowercase) {
+            Some(m) if m.contains("opus") => 15.0,
+            Some(m) if m.contains("gpt-5") || m.contains("o3") || m.contains("o1") => 5.0,
+            Some(m)
+                if m.contains("haiku")
+                    || m.contains("flash")
+                    || m.contains("-mini")
+                    || m.contains("-nano") =>
+            {
+                0.50
+            }
+            Some(m)
+                if m.contains("deepseek")
+                    || m.contains("kimi")
+                    || m.contains("moonshot")
+                    || m.contains("glm")
+                    || m.contains("zai") =>
+            {
+                0.55
+            }
+            Some(m)
+                if m.contains("gemini-2.5-pro")
+                    || m.contains("gemini-3")
+                    || m.contains("gpt-4o")
+                    || m.contains("gpt-4.1") =>
+            {
+                2.50
+            }
+            _ => 3.0,
+        };
+        (saved_tokens as f64 / 1_000_000.0) * rate_per_million
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_pricing_scales_by_model_family() {
+        assert!(
+            (DashboardSnapshot::estimate_usd_saved_for_model(1_000_000, Some("claude-opus-4-1"))
+                - 15.0)
+                .abs()
+                < 0.001
+        );
+        assert!(
+            (DashboardSnapshot::estimate_usd_saved_for_model(1_000_000, Some("gpt-5-codex")) - 5.0)
+                .abs()
+                < 0.001
+        );
+        assert!(
+            (DashboardSnapshot::estimate_usd_saved_for_model(1_000_000, Some("gemini-2.5-pro"))
+                - 2.5)
+                .abs()
+                < 0.001
+        );
+        assert!(
+            (DashboardSnapshot::estimate_usd_saved_for_model(1_000_000, Some("claude-haiku-4"))
+                - 0.5)
+                .abs()
+                < 0.001
+        );
+        assert!(
+            (DashboardSnapshot::estimate_usd_saved_for_model(1_000_000, None) - 3.0).abs() < 0.001
+        );
     }
 }

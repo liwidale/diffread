@@ -96,6 +96,12 @@ try {
     } catch [System.Net.WebException] {
     }
 
+    $wasProxyRunning = $false
+    try {
+        $health = Invoke-WebRequest -Uri "http://127.0.0.1:4789/_diffread/health" -UseBasicParsing -TimeoutSec 1
+        if ($health.StatusCode -eq 200) { $wasProxyRunning = $true }
+    } catch {}
+
     Expand-Archive -Path $zipPath -DestinationPath $tmpDir -Force
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
     $destExe = Join-Path $InstallDir "diffread.exe"
@@ -130,6 +136,15 @@ try {
         }
     } catch {
         Write-Warning "diffread.exe was installed, but verification failed: $_"
+    }
+
+    if ($wasProxyRunning) {
+        try {
+            & $destExe service stop 2>$null | Out-Null
+            Start-Sleep -Milliseconds 200
+            & $destExe service start 2>$null | Out-Null
+            Write-Host "Restarted background DiffRead proxy with $version"
+        } catch {}
     }
     Write-Host "Run diffread in this window (or open a new terminal) to open the control center."
 } finally {

@@ -569,11 +569,13 @@ fn handle_settings(cfg: &mut Config, theme: &ColorfulTheme) -> Result<(), String
         "Auto-update [{}] (check GitHub Releases on launch)",
         if cfg.auto_update { "on" } else { "off" }
     );
+    let ignore_label = format!("Ignored files (ignore_globs) [{}]", cfg.ignore_globs.len());
     let items = [
         "Balanced preset (recommended — 35+ lines, up to 38% diff)",
         "Safe preset (strictest accuracy — 60+ lines, up to 25% diff)",
         "Max savings preset (aggressive — 20+ lines, up to 55% diff)",
         auto_label.as_str(),
+        ignore_label.as_str(),
         "Advanced settings (port, manual thresholds, dry-run)",
         "Back",
     ];
@@ -582,7 +584,7 @@ fn handle_settings(cfg: &mut Config, theme: &ColorfulTheme) -> Result<(), String
         "Balanced" => 0,
         "Safe" => 1,
         "Max savings" => 2,
-        _ => 4,
+        _ => 5,
     };
 
     let pick = Select::with_theme(theme)
@@ -625,8 +627,76 @@ fn handle_settings(cfg: &mut Config, theme: &ColorfulTheme) -> Result<(), String
             pause_for_enter(&Term::stdout());
             Ok(())
         }
-        Some(4) => handle_advanced_settings(cfg, theme),
+        Some(4) => handle_ignore_globs(cfg, theme),
+        Some(5) => handle_advanced_settings(cfg, theme),
         _ => Ok(()),
+    }
+}
+
+fn handle_ignore_globs(cfg: &mut Config, theme: &ColorfulTheme) -> Result<(), String> {
+    loop {
+        if cfg.ignore_globs.is_empty() {
+            println!("No ignore patterns configured. All eligible files are deduplicated.\n");
+        } else {
+            println!("Current ignore_globs patterns:");
+            for g in &cfg.ignore_globs {
+                println!("  - {g}");
+            }
+            println!();
+        }
+
+        let mut items = vec!["Add ignore glob pattern".to_string()];
+        if !cfg.ignore_globs.is_empty() {
+            items.push("Remove an existing pattern".to_string());
+            items.push("Clear all patterns".to_string());
+        }
+        items.push("Back".to_string());
+
+        let pick = Select::with_theme(theme)
+            .with_prompt("Ignored files (always passed in full)")
+            .items(&items)
+            .default(0)
+            .interact_opt()
+            .map_err(|e| format!("ignore_globs menu error: {e}"))?;
+
+        match pick {
+            Some(0) => {
+                let raw: String = Input::with_theme(theme)
+                    .with_prompt("Glob pattern (e.g. AGENTS.md, *.lock, **/generated/**)")
+                    .allow_empty(true)
+                    .interact_text()
+                    .map_err(|e| e.to_string())?;
+                let trimmed = raw.trim().to_string();
+                if !trimmed.is_empty() && !cfg.ignore_globs.contains(&trimmed) {
+                    cfg.ignore_globs.push(trimmed);
+                    let path = cfg.save()?;
+                    println!("Saved ignore_globs to {}\n", path.display());
+                }
+            }
+            Some(1) if !cfg.ignore_globs.is_empty() => {
+                let mut remove_items = cfg.ignore_globs.clone();
+                remove_items.push("Cancel".into());
+                let idx = Select::with_theme(theme)
+                    .with_prompt("Select pattern to remove")
+                    .items(&remove_items)
+                    .default(0)
+                    .interact_opt()
+                    .map_err(|e| e.to_string())?;
+                if let Some(i) = idx
+                    && i < cfg.ignore_globs.len()
+                {
+                    let removed = cfg.ignore_globs.remove(i);
+                    let path = cfg.save()?;
+                    println!("Removed `{removed}` (saved to {})\n", path.display());
+                }
+            }
+            Some(2) if !cfg.ignore_globs.is_empty() => {
+                cfg.ignore_globs.clear();
+                let path = cfg.save()?;
+                println!("Cleared ignore_globs (saved to {})\n", path.display());
+            }
+            _ => return Ok(()),
+        }
     }
 }
 
