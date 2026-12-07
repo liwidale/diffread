@@ -1,6 +1,7 @@
 pub mod agents;
 pub mod cli;
 pub mod config;
+pub mod doctor;
 pub mod engine;
 pub mod hooks;
 pub mod ledger;
@@ -9,3 +10,4 @@ pub mod proxy;
 pub mod replay;
 pub mod service;
 pub mod telemetry;
+pub mod update;

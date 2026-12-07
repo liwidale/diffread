@@ -2,6 +2,23 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Preset {
+    Balanced,
+    Safe,
+    MaxSavings,
+}
+
+impl Preset {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Balanced => "Balanced",
+            Self::Safe => "Safe",
+            Self::MaxSavings => "Max savings",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -60,6 +77,67 @@ impl Config {
 
     pub fn config_path() -> PathBuf {
         Self::data_dir().join("config.toml")
+    }
+
+    pub fn onboarded_marker_path() -> PathBuf {
+        Self::data_dir().join(".onboarded")
+    }
+
+    pub fn is_first_run() -> bool {
+        !Self::onboarded_marker_path().exists() && !Self::config_path().exists()
+    }
+
+    pub fn mark_onboarded() {
+        let dir = Self::data_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(Self::onboarded_marker_path(), "1\n");
+    }
+
+    pub fn apply_preset(&mut self, preset: Preset) {
+        match preset {
+            Preset::Balanced => {
+                self.min_lines = 35;
+                self.min_bytes = 1024;
+                self.max_diff_ratio = 0.38;
+                self.context_lines = 3;
+                self.loop_breaker_turns = 2;
+            }
+            Preset::Safe => {
+                self.min_lines = 60;
+                self.min_bytes = 2048;
+                self.max_diff_ratio = 0.25;
+                self.context_lines = 4;
+                self.loop_breaker_turns = 1;
+            }
+            Preset::MaxSavings => {
+                self.min_lines = 20;
+                self.min_bytes = 600;
+                self.max_diff_ratio = 0.55;
+                self.context_lines = 2;
+                self.loop_breaker_turns = 3;
+            }
+        }
+    }
+
+    pub fn active_preset_name(&self) -> &'static str {
+        if self.min_lines == 35
+            && (self.max_diff_ratio - 0.38).abs() < 0.01
+            && self.loop_breaker_turns == 2
+        {
+            "Balanced"
+        } else if self.min_lines == 60
+            && (self.max_diff_ratio - 0.25).abs() < 0.01
+            && self.loop_breaker_turns == 1
+        {
+            "Safe"
+        } else if self.min_lines == 20
+            && (self.max_diff_ratio - 0.55).abs() < 0.01
+            && self.loop_breaker_turns == 3
+        {
+            "Max savings"
+        } else {
+            "Custom"
+        }
     }
 
     pub fn load() -> Self {

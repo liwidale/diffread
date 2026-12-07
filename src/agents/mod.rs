@@ -650,6 +650,48 @@ pub fn has_desktop_or_ide_surface(spec: &AgentSpec) -> bool {
     spec.surfaces.contains("Desktop") || spec.surfaces.contains("IDE")
 }
 
+pub fn is_agent_configured(spec: &AgentSpec) -> bool {
+    let Some(home) = dirs::home_dir() else {
+        return false;
+    };
+    is_agent_configured_in_home(spec, &home)
+}
+
+pub fn is_agent_configured_in_home(spec: &AgentSpec, home: &Path) -> bool {
+    match spec.id {
+        "cursor" => file_contains(&home.join(".cursor").join("hooks.json"), "diffread"),
+        "claude-code" => {
+            let p = home.join(".claude").join("settings.json");
+            file_contains(&p, "127.0.0.1") || file_contains(&p, "localhost")
+        }
+        "opencode" => {
+            let p = home.join(".config").join("opencode").join("opencode.json");
+            file_contains(&p, "127.0.0.1") || file_contains(&p, "localhost")
+        }
+        "codex" => file_contains(
+            &home.join(".codex").join("config.toml"),
+            "model_providers.diffread",
+        ),
+        "zcode" => {
+            let p = home.join(".zcode").join("settings.json");
+            file_contains(&p, "127.0.0.1") || file_contains(&p, "localhost")
+        }
+        "factory-droid" => file_contains(&home.join(".factory").join("settings.json"), "diffread"),
+        "github-copilot" => file_contains(&home.join(".copilot").join("hooks.json"), "diffread"),
+        "cline" => home.join(".cline").join("diffread-proxy.json").exists(),
+        _ => {
+            let dir = home.join(".diffread");
+            dir.join("env.sh").exists() || dir.join("env.ps1").exists()
+        }
+    }
+}
+
+fn file_contains(path: &Path, needle: &str) -> bool {
+    std::fs::read_to_string(path)
+        .map(|s| s.contains(needle))
+        .unwrap_or(false)
+}
+
 pub fn collect_gui_env_vars(specs: &[&AgentSpec], cfg: &Config) -> BTreeMap<String, String> {
     let base = cfg.base_url();
     let mut vars = BTreeMap::new();

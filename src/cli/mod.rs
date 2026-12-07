@@ -5,11 +5,13 @@ use crate::agents::{
     install_agent, is_agent_installed, uninstall_agent,
 };
 use crate::config::Config;
+use crate::doctor::{self, CheckLevel};
 use crate::hooks::run_hook;
 use crate::ledger::SessionLedger;
 use crate::proxy::{ProxyState, bind_listener, serve};
 use crate::replay::{replay_trace_file, run_benchmark};
 use crate::service;
+use crate::update::{self, UpdateCheck};
 use clap::{Parser, Subcommand, ValueEnum};
 use console::{Term, style};
 use dialoguer::{Confirm, MultiSelect};
@@ -109,6 +111,33 @@ pub enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Verify proxy health, autostart, agent configs and upstream connectivity.
+    Doctor {
+        #[arg(long)]
+        fix: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Temporarily pause file deduplication without stopping the proxy.
+    Pause {
+        #[arg(long)]
+        port: Option<u16>,
+    },
+    /// Resume file deduplication on a paused proxy.
+    Resume {
+        #[arg(long)]
+        port: Option<u16>,
+    },
+    /// Check for a newer release and optionally install it.
+    Update {
+        #[arg(long)]
+        check: bool,
+    },
+    /// Revert all agent configs, stop the background service and remove DiffRead.
+    Uninstall {
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
 }
 
 #[derive(ValueEnum, Debug, Clone, Copy)]
@@ -158,6 +187,11 @@ pub async fn execute() -> i32 {
         Some(Commands::Bench { file, reads, json }) => run_bench(&cfg, file, reads, json),
         Some(Commands::Replay { trace, json }) => run_replay(&cfg, trace, json),
         Some(Commands::Stats { port, json }) => run_stats(&cfg, port, json).await,
+        Some(Commands::Doctor { fix, json }) => run_doctor(&cfg, fix, json).await,
+        Some(Commands::Pause { port }) => run_pause_cmd(cfg, port, true).await,
+        Some(Commands::Resume { port }) => run_pause_cmd(cfg, port, false).await,
+        Some(Commands::Update { check }) => run_update_cmd(check).await,
+        Some(Commands::Uninstall { yes }) => run_uninstall_cmd(&cfg, yes),
         None if !cli.trailing.is_empty() => run_wrapped(cfg, false, 0, cli.trailing).await,
         None if Term::stdout().is_term() && std::io::stdin().is_terminal() => {
             interactive::run_interactive_hub(cfg).await
@@ -626,5 +660,121 @@ async fn run_stats(cfg: &Config, port: Option<u16>, as_json: bool) -> Result<i32
         snap.est_usd_saved,
         snap.sessions.len()
     );
+    Ok(0)
+}
+
+pub(crate) async fn run_doctor(cfg: &Config, fix: bool, as_json: bool) -> Result<i32, String> {
+    let report = doctor::run_diagnostics(cfg).await;
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+        );
+        return Ok(if report.healthy { 0 } else { 1 });
+    }
+
+    println!("DiffRead Doctor\n");
+    for check in &report.checks {
+        let tag = match check.level {
+            CheckLevel::Ok => style("[OK]  ").green(),
+            CheckLevel::Warn => style("[WARN]").yellow(),
+            CheckLevel::Fail => style("[FAIL]").red(),
+        };
+        println!("  {tag} {:<24} {}", check.name, check.detail);
+        if let Some(ref hint) = check.fix_hint {
+            println!("         -> {}", style(hint).dim());
+        }
+    }
+
+    if fix && (!report.unconfigured_agent_ids.is_empty() || report.needs_service) {
+        println!("\nApplying fixes...");
+        for line in doctor::auto_fix(cfg, &report).await {
+            println!("  [FIX] {line}");
+        }
+    } else if report.healthy {
+        println!("\nAll checks passed.");
+    } else {
+        println!("\nRun `diffread doctor --fix` to repair automatically.");
+    }
+
+    Ok(0)
+}
+
+pub(crate) async fn set_remote_pause(cfg: &Config, paused: bool) -> Result<String, String> {
+    let url = format!("{}/_diffread/api/pause", cfg.base_url());
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(2))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .post(&url)
+        .json(&serde_json::json!({ "paused": paused }))
+        .send()
+        .await
+        .map_err(|_| {
+            format!(
+                "no DiffRead proxy responding at {} — start it with `diffread service start`",
+                cfg.base_url()
+            )
+        })?;
+    if !resp.status().is_success() {
+        return Err(format!("proxy returned status {}", resp.status()));
+    }
+    if paused {
+        Ok("DiffRead paused (all file reads now pass through untouched).".into())
+    } else {
+        Ok("DiffRead resumed (deduplication active).".into())
+    }
+}
+
+async fn run_pause_cmd(mut cfg: Config, port: Option<u16>, paused: bool) -> Result<i32, String> {
+    if let Some(p) = port {
+        cfg.port = p;
+    }
+    let msg = set_remote_pause(&cfg, paused).await?;
+    println!("{msg}");
+    Ok(0)
+}
+
+async fn run_update_cmd(check_only: bool) -> Result<i32, String> {
+    match update::check_latest_release().await? {
+        UpdateCheck::UpToDate { current } => {
+            println!("DiffRead {current} is already up to date.");
+        }
+        UpdateCheck::NoPublishedRelease { current } => {
+            println!("Running {current}. No newer GitHub release is published yet.");
+        }
+        UpdateCheck::UpdateAvailable { current, latest } => {
+            println!("Update available: {current} -> {latest}");
+            if !check_only {
+                update::run_self_update()?;
+            }
+        }
+    }
+    Ok(0)
+}
+
+fn run_uninstall_cmd(cfg: &Config, yes: bool) -> Result<i32, String> {
+    if !yes {
+        if !Term::stdout().is_term() || !std::io::stdin().is_terminal() {
+            return Err("confirmation required — pass `--yes` in non-interactive mode".into());
+        }
+        let ok = Confirm::new()
+            .with_prompt(
+                "Revert all agent configs, stop the background service and remove DiffRead",
+            )
+            .default(false)
+            .interact()
+            .unwrap_or(false);
+        if !ok {
+            println!("Cancelled.");
+            return Ok(0);
+        }
+    }
+    let notes = update::run_self_uninstall(cfg)?;
+    for n in notes {
+        println!("  {n}");
+    }
+    println!("\nDiffRead has been removed.");
     Ok(0)
 }

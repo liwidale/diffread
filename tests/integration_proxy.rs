@@ -371,3 +371,60 @@ async fn end_to_end_openai_deepseek_and_gemini_protocols() {
             .starts_with("[DiffRead: unified diff]")
     );
 }
+
+#[tokio::test]
+async fn live_pause_toggle_and_demo_endpoint() {
+    let (proxy_url, _mock) = start_test_stack().await;
+    let client = reqwest::Client::new();
+
+    let pause_resp: Value = client
+        .post(format!("{proxy_url}/_diffread/api/pause"))
+        .json(&json!({ "paused": true }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(pause_resp["paused"], true);
+
+    let snap_paused: DashboardSnapshot = client
+        .get(format!("{proxy_url}/_diffread/api/state"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(snap_paused.paused);
+
+    let resume_resp: Value = client
+        .post(format!("{proxy_url}/_diffread/api/pause"))
+        .json(&json!({ "paused": false }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(resume_resp["paused"], false);
+
+    let demo_resp = client
+        .post(format!("{proxy_url}/_diffread/api/demo"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(demo_resp.status(), 200);
+
+    let snap_demo: DashboardSnapshot = client
+        .get(format!("{proxy_url}/_diffread/api/state"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(snap_demo.total_reads, 6);
+    assert_eq!(snap_demo.kv_prefix_breaks, 0);
+    assert!(snap_demo.savings_percent > 65.0);
+}

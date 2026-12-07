@@ -1,11 +1,13 @@
 use crate::agents::{
-    AGENTS, collect_gui_env_vars, has_desktop_or_ide_surface, install_agent, is_agent_installed,
-    uninstall_agent,
+    AGENTS, collect_gui_env_vars, has_desktop_or_ide_surface, install_agent, is_agent_configured,
+    is_agent_installed, uninstall_agent,
 };
-use crate::cli::{run_agents_list, run_bench, run_wrapped};
-use crate::config::Config;
+use crate::cli::{run_agents_list, run_bench, run_doctor, run_wrapped, set_remote_pause};
+use crate::config::{Config, Preset};
+use crate::doctor;
 use crate::service;
 use crate::telemetry::DashboardSnapshot;
+use crate::update::{self, UpdateCheck};
 use console::{Term, style};
 use dialoguer::theme::ColorfulTheme;
 use dialoguer::{Confirm, Input, MultiSelect, Select};
@@ -16,24 +18,37 @@ pub async fn run_interactive_hub(mut cfg: Config) -> Result<i32, String> {
     let term = Term::stdout();
     let theme = ColorfulTheme::default();
 
+    if Config::is_first_run() {
+        run_first_time_wizard(&cfg, &theme, &term).await?;
+    }
+
     loop {
         let _ = term.clear_screen();
-        print_status_header(&cfg).await;
+        let snap = print_status_header(&cfg).await;
+        let is_paused = snap.as_ref().is_some_and(|s| s.paused);
+
+        let pause_label = if is_paused {
+            "Resume deduplication (currently paused)"
+        } else {
+            "Pause deduplication (temporary passthrough)"
+        };
 
         let actions = [
-            "Configure agents (CLI, IDE and Desktop)",
-            "Launch an agent session with DiffRead",
+            "Quick setup (configure detected agents automatically)",
+            "Configure specific agents (CLI, IDE and Desktop)",
+            pause_label,
+            "Check setup (Doctor)",
+            "Open live web dashboard",
+            "Launch an agent session behind DiffRead",
+            "Settings (presets and advanced)",
             "Background service (autostart, start, stop)",
-            "Open live web inspector",
-            "Settings (port, thresholds, guardrails)",
-            "Run A/B token benchmark",
-            "View detected agents and live stats",
-            "Remove agent integrations",
+            "Run token savings demo (6-read benchmark)",
+            "Update or uninstall DiffRead",
             "Exit",
         ];
 
         let selection = Select::with_theme(&theme)
-            .with_prompt("Select an action")
+            .with_prompt("Use arrow keys to choose, Enter to confirm")
             .items(&actions)
             .default(0)
             .interact_opt()
@@ -45,41 +60,149 @@ pub async fn run_interactive_hub(mut cfg: Config) -> Result<i32, String> {
 
         println!();
         match choice {
-            0 => handle_configure_agents(&cfg, &theme, false).await?,
-            1 => {
+            0 => run_quick_setup(&cfg, &theme, &term).await?,
+            1 => handle_configure_agents(&cfg, &theme, false).await?,
+            2 => {
+                match set_remote_pause(&cfg, !is_paused).await {
+                    Ok(msg) => println!("{msg}"),
+                    Err(e) => eprintln!("error: {e}"),
+                }
+                pause_for_enter(&term);
+            }
+            3 => handle_doctor(&cfg, &theme, &term).await?,
+            4 => handle_open_inspector(&cfg).await?,
+            5 => {
                 if let Some(cmd) = pick_agent_to_launch(&theme)? {
                     let _ = run_wrapped(cfg.clone(), false, 0, cmd).await;
                     pause_for_enter(&term);
                 }
             }
-            2 => handle_service_menu(&cfg, &theme).await?,
-            3 => handle_open_inspector(&cfg).await?,
-            4 => handle_settings(&mut cfg, &theme)?,
-            5 => {
+            6 => handle_settings(&mut cfg, &theme)?,
+            7 => handle_service_menu(&cfg, &theme).await?,
+            8 => {
                 let _ = run_bench(&cfg, None, 6, false);
                 pause_for_enter(&term);
             }
-            6 => {
-                let _ = run_agents_list(&cfg, false);
-                println!();
-                if let Some(snap) = fetch_live_snapshot(&cfg).await {
-                    print_live_stats(&snap);
-                } else {
-                    println!(
-                        "Proxy is currently stopped. Start it from the Background service menu."
-                    );
+            9 => {
+                if handle_update_or_uninstall(&cfg, &theme, &term).await? {
+                    return Ok(0);
                 }
-                pause_for_enter(&term);
             }
-            7 => handle_configure_agents(&cfg, &theme, true).await?,
             _ => return Ok(0),
         }
     }
 }
 
-async fn print_status_header(cfg: &Config) {
+async fn run_first_time_wizard(
+    cfg: &Config,
+    theme: &ColorfulTheme,
+    term: &Term,
+) -> Result<(), String> {
+    let _ = term.clear_screen();
+    println!(
+        "{} {}",
+        style("Welcome to DiffRead").bold(),
+        style(format!("v{}", env!("CARGO_PKG_VERSION"))).dim()
+    );
+    println!("{}", style("-".repeat(64)).dim());
+    println!("DiffRead trims repeated file reads into small unified diffs without");
+    println!("breaking your AI provider's prompt cache.");
+    println!();
+    println!(
+        "  - Runs 100% locally on {} (no data leaves your machine)",
+        cfg.base_url()
+    );
+    println!("  - Backs up existing agent configs before making any change");
+    println!("  - Can be paused in one click or fully undone anytime");
+    println!();
+
+    let detected: Vec<_> = AGENTS.iter().filter(|a| is_agent_installed(a)).collect();
+    if detected.is_empty() {
+        println!("No supported coding agents were auto-detected yet.");
+        println!("You can configure any of the 16 agents from the main menu.");
+        Config::mark_onboarded();
+        pause_for_enter(term);
+        return Ok(());
+    }
+
+    let names: Vec<&str> = detected.iter().map(|a| a.display_name).collect();
+    println!(
+        "Detected on this computer: {}",
+        style(names.join(", ")).green()
+    );
+    println!();
+
+    let proceed = Confirm::with_theme(theme)
+        .with_prompt("Enable DiffRead and start the background service for these agents now")
+        .default(true)
+        .interact()
+        .unwrap_or(false);
+
+    Config::mark_onboarded();
+    if proceed {
+        apply_quick_setup(cfg, &detected).await?;
+        println!(
+            "\nReady. Use your agents normally and open {}/_diffread anytime to view savings.",
+            cfg.base_url()
+        );
+        pause_for_enter(term);
+    }
+    Ok(())
+}
+
+async fn run_quick_setup(cfg: &Config, theme: &ColorfulTheme, term: &Term) -> Result<(), String> {
+    let detected: Vec<_> = AGENTS.iter().filter(|a| is_agent_installed(a)).collect();
+    if detected.is_empty() {
+        println!("No installed agents detected automatically. Opening full agent selector...\n");
+        return handle_configure_agents(cfg, theme, false).await;
+    }
+
+    let names: Vec<&str> = detected.iter().map(|a| a.display_name).collect();
+    println!("Detected agents: {}", names.join(", "));
+    let ok = Confirm::with_theme(theme)
+        .with_prompt("Configure these agents, export Desktop env vars and start background service")
+        .default(true)
+        .interact()
+        .unwrap_or(false);
+    if !ok {
+        return Ok(());
+    }
+
+    apply_quick_setup(cfg, &detected).await?;
+    pause_for_enter(term);
+    Ok(())
+}
+
+async fn apply_quick_setup(
+    cfg: &Config,
+    detected: &[&crate::agents::AgentSpec],
+) -> Result<(), String> {
+    for spec in detected {
+        let res = install_agent(spec, cfg)?;
+        println!("  [OK] {:<15} {}", res.agent_id, res.summary);
+    }
+    if detected.iter().any(|s| has_desktop_or_ide_surface(s)) {
+        let vars = collect_gui_env_vars(detected, cfg);
+        match service::set_desktop_gui_env(&vars) {
+            Ok(msg) => println!("  [OK] {:<15} {msg}", "desktop-env"),
+            Err(e) => eprintln!("error: {e}"),
+        }
+    }
+    match service::install_and_start(cfg).await {
+        Ok(msg) => println!("  [OK] {:<15} {msg}", "service"),
+        Err(e) => eprintln!("error: {e}"),
+    }
+    Config::mark_onboarded();
+    Ok(())
+}
+
+async fn print_status_header(cfg: &Config) -> Option<DashboardSnapshot> {
     let st = service::status(cfg).await;
     let detected = AGENTS.iter().filter(|a| is_agent_installed(a)).count();
+    let configured = AGENTS
+        .iter()
+        .filter(|a| is_agent_installed(a) && is_agent_configured(a))
+        .count();
     let snap = if st.healthy {
         fetch_live_snapshot(cfg).await
     } else {
@@ -91,12 +214,16 @@ async fn print_status_header(cfg: &Config) {
         style("DiffRead").bold(),
         style(format!("v{}", env!("CARGO_PKG_VERSION"))).dim()
     );
-    println!("{}", style("-".repeat(64)).dim());
+    println!("{}", style("-".repeat(66)).dim());
 
     let proxy_line = if st.healthy {
+        let mode_tag = if snap.as_ref().is_some_and(|s| s.paused) {
+            style("paused").yellow()
+        } else {
+            style("active").green()
+        };
         format!(
-            "{} at {} ({})",
-            style("running").green(),
+            "{mode_tag} at {} ({})",
             st.endpoint,
             if st.installed {
                 "autostart on"
@@ -111,12 +238,14 @@ async fn print_status_header(cfg: &Config) {
     };
     println!("  Proxy:   {proxy_line}");
     println!(
-        "  Agents:  {} detected / {} supported",
+        "  Agents:  {} configured / {} detected ({} supported)",
+        configured,
         detected,
         AGENTS.len()
     );
+    println!("  Preset:  {}", cfg.active_preset_name());
 
-    if let Some(s) = snap {
+    if let Some(ref s) = snap {
         println!(
             "  Savings: {} tok ({:.1}%) · {} diffs · {} stubs · {} KV breaks",
             s.total_saved_tokens,
@@ -125,15 +254,32 @@ async fn print_status_header(cfg: &Config) {
             s.stubs_served,
             s.kv_prefix_breaks
         );
-    } else {
-        println!(
-            "  Config:  {} (min {} lines, max diff {:.0}%)",
-            Config::config_path().display(),
-            cfg.min_lines,
-            cfg.max_diff_ratio * 100.0
-        );
     }
-    println!("{}\n", style("-".repeat(64)).dim());
+    println!("{}\n", style("-".repeat(66)).dim());
+    snap
+}
+
+async fn handle_doctor(cfg: &Config, theme: &ColorfulTheme, term: &Term) -> Result<(), String> {
+    let report = doctor::run_diagnostics(cfg).await;
+    let _ = run_doctor(cfg, false, false).await;
+
+    if !report.healthy && (!report.unconfigured_agent_ids.is_empty() || report.needs_service) {
+        println!();
+        let fix = Confirm::with_theme(theme)
+            .with_prompt("Fix detected issues automatically now")
+            .default(true)
+            .interact()
+            .unwrap_or(false);
+        if fix {
+            let results = doctor::auto_fix(cfg, &report).await;
+            println!();
+            for line in results {
+                println!("  [FIX] {line}");
+            }
+        }
+    }
+    pause_for_enter(term);
+    Ok(())
 }
 
 async fn handle_configure_agents(
@@ -144,7 +290,9 @@ async fn handle_configure_agents(
     let items: Vec<String> = AGENTS
         .iter()
         .map(|a| {
-            let status = if is_agent_installed(a) {
+            let status = if is_agent_installed(a) && is_agent_configured(a) {
+                "active"
+            } else if is_agent_installed(a) {
                 "detected"
             } else {
                 "available"
@@ -302,6 +450,7 @@ async fn handle_service_menu(cfg: &Config, theme: &ColorfulTheme) -> Result<(), 
         "Start proxy in background (without autostart)",
         "Stop background proxy",
         "Uninstall login autostart and stop proxy",
+        "View all 16 supported agents",
         "Back",
     ];
 
@@ -317,6 +466,11 @@ async fn handle_service_menu(cfg: &Config, theme: &ColorfulTheme) -> Result<(), 
         Some(1) => Some(service::start_only(cfg).await?),
         Some(2) => Some(service::stop_only()?),
         Some(3) => Some(service::uninstall(cfg)?),
+        Some(4) => {
+            let _ = run_agents_list(cfg, false);
+            pause_for_enter(&Term::stdout());
+            None
+        }
         _ => None,
     };
 
@@ -329,7 +483,7 @@ async fn handle_service_menu(cfg: &Config, theme: &ColorfulTheme) -> Result<(), 
 
 async fn handle_open_inspector(cfg: &Config) -> Result<(), String> {
     if !service::check_health(cfg).await {
-        println!("Starting background proxy so the live inspector can serve data...");
+        println!("Starting background proxy so the live dashboard can open...");
         service::start_only(cfg).await?;
     }
     let url = format!("{}/_diffread", cfg.base_url());
@@ -340,6 +494,56 @@ async fn handle_open_inspector(cfg: &Config) -> Result<(), String> {
 }
 
 fn handle_settings(cfg: &mut Config, theme: &ColorfulTheme) -> Result<(), String> {
+    let items = [
+        "Balanced preset (recommended — 35+ lines, up to 38% diff)",
+        "Safe preset (strictest accuracy — 60+ lines, up to 25% diff)",
+        "Max savings preset (aggressive — 20+ lines, up to 55% diff)",
+        "Advanced settings (port, manual thresholds, dry-run)",
+        "Back",
+    ];
+
+    let default_idx = match cfg.active_preset_name() {
+        "Balanced" => 0,
+        "Safe" => 1,
+        "Max savings" => 2,
+        _ => 3,
+    };
+
+    let pick = Select::with_theme(theme)
+        .with_prompt(format!("Current preset: {}", cfg.active_preset_name()))
+        .items(&items)
+        .default(default_idx)
+        .interact_opt()
+        .map_err(|e| format!("settings menu error: {e}"))?;
+
+    match pick {
+        Some(0) => {
+            cfg.apply_preset(Preset::Balanced);
+            let path = cfg.save()?;
+            println!("Applied Balanced preset and saved to {}", path.display());
+            pause_for_enter(&Term::stdout());
+            Ok(())
+        }
+        Some(1) => {
+            cfg.apply_preset(Preset::Safe);
+            let path = cfg.save()?;
+            println!("Applied Safe preset and saved to {}", path.display());
+            pause_for_enter(&Term::stdout());
+            Ok(())
+        }
+        Some(2) => {
+            cfg.apply_preset(Preset::MaxSavings);
+            let path = cfg.save()?;
+            println!("Applied Max savings preset and saved to {}", path.display());
+            pause_for_enter(&Term::stdout());
+            Ok(())
+        }
+        Some(3) => handle_advanced_settings(cfg, theme),
+        _ => Ok(()),
+    }
+}
+
+fn handle_advanced_settings(cfg: &mut Config, theme: &ColorfulTheme) -> Result<(), String> {
     loop {
         let items = [
             format!("Proxy port               [{}]", cfg.port),
@@ -359,7 +563,7 @@ fn handle_settings(cfg: &mut Config, theme: &ColorfulTheme) -> Result<(), String
         ];
 
         let pick = Select::with_theme(theme)
-            .with_prompt("Edit DiffRead settings")
+            .with_prompt("Advanced DiffRead settings")
             .items(&items)
             .default(6)
             .interact_opt()
@@ -423,6 +627,76 @@ fn handle_settings(cfg: &mut Config, theme: &ColorfulTheme) -> Result<(), String
     }
 }
 
+async fn handle_update_or_uninstall(
+    cfg: &Config,
+    theme: &ColorfulTheme,
+    term: &Term,
+) -> Result<bool, String> {
+    let items = [
+        "Check for updates",
+        "Remove agent integrations only (keep DiffRead installed)",
+        "Completely uninstall DiffRead from this computer",
+        "Back",
+    ];
+
+    let pick = Select::with_theme(theme)
+        .with_prompt("Maintenance")
+        .items(&items)
+        .default(0)
+        .interact_opt()
+        .map_err(|e| format!("menu error: {e}"))?;
+
+    match pick {
+        Some(0) => {
+            match update::check_latest_release().await {
+                Ok(UpdateCheck::UpToDate { current }) => {
+                    println!("DiffRead {current} is already up to date.");
+                }
+                Ok(UpdateCheck::NoPublishedRelease { current }) => {
+                    println!("Running {current}. No newer GitHub release is published yet.");
+                }
+                Ok(UpdateCheck::UpdateAvailable { current, latest }) => {
+                    println!("Update available: {current} -> {latest}");
+                    let apply = Confirm::with_theme(theme)
+                        .with_prompt("Download and install the latest version now")
+                        .default(true)
+                        .interact()
+                        .unwrap_or(false);
+                    if apply {
+                        update::run_self_update()?;
+                    }
+                }
+                Err(e) => eprintln!("error: {e}"),
+            }
+            pause_for_enter(term);
+            Ok(false)
+        }
+        Some(1) => {
+            handle_configure_agents(cfg, theme, true).await?;
+            Ok(false)
+        }
+        Some(2) => {
+            let confirm = Confirm::with_theme(theme)
+                .with_prompt(
+                    "Revert all agent configs, stop the service and remove DiffRead completely",
+                )
+                .default(false)
+                .interact()
+                .unwrap_or(false);
+            if confirm {
+                let notes = update::run_self_uninstall(cfg)?;
+                for n in notes {
+                    println!("  {n}");
+                }
+                println!("\nDiffRead has been removed.");
+                return Ok(true);
+            }
+            Ok(false)
+        }
+        _ => Ok(false),
+    }
+}
+
 async fn fetch_live_snapshot(cfg: &Config) -> Option<DashboardSnapshot> {
     let url = format!("{}/_diffread/api/state", cfg.base_url());
     let client = reqwest::Client::builder()
@@ -430,28 +704,6 @@ async fn fetch_live_snapshot(cfg: &Config) -> Option<DashboardSnapshot> {
         .build()
         .ok()?;
     client.get(url).send().await.ok()?.json().await.ok()
-}
-
-fn print_live_stats(snap: &DashboardSnapshot) {
-    println!("Live proxy telemetry");
-    println!(
-        "  Reads:   {} total ({} deduped: {} diffs, {} stubs)",
-        snap.total_reads, snap.total_deduped, snap.diffs_served, snap.stubs_served
-    );
-    println!(
-        "  Tokens:  {} raw -> {} sent (saved {} tok, {:.1}%)",
-        snap.total_raw_tokens,
-        snap.total_sent_tokens,
-        snap.total_saved_tokens,
-        snap.savings_percent
-    );
-    println!(
-        "  KV:      {:.1}% hit · {} verified turns · {} breaks · {} compaction resets",
-        snap.kv_cache_hit_percent,
-        snap.kv_verified_turns,
-        snap.kv_prefix_breaks,
-        snap.compaction_resets
-    );
 }
 
 fn open_url_in_browser(url: &str) {

@@ -84,6 +84,7 @@ pub struct SessionSummary {
 pub struct DashboardSnapshot {
     pub started_at: DateTime<Utc>,
     pub dry_run: bool,
+    pub paused: bool,
     pub total_reads: u64,
     pub total_deduped: u64,
     pub stubs_served: u64,

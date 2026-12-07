@@ -50,6 +50,8 @@ pub fn build_router(state: ProxyState) -> Router {
         .route("/_diffread/api/state", get(state_handler))
         .route("/_diffread/api/events", get(events_sse_handler))
         .route("/_diffread/api/hook-event", post(hook_event_handler))
+        .route("/_diffread/api/pause", post(pause_handler))
+        .route("/_diffread/api/demo", post(demo_handler))
         .route("/_diffread/api/reset", post(reset_handler))
         .fallback(proxy_handler)
         .layer(CorsLayer::permissive())
@@ -117,6 +119,34 @@ async fn hook_event_handler(
 async fn reset_handler(State(state): State<ProxyState>) -> StatusCode {
     state.ledger.reset();
     StatusCode::NO_CONTENT
+}
+
+#[derive(serde::Deserialize, Default)]
+struct PausePayload {
+    paused: Option<bool>,
+}
+
+async fn pause_handler(
+    State(state): State<ProxyState>,
+    body: Option<Json<PausePayload>>,
+) -> Json<serde_json::Value> {
+    let next = match body.and_then(|Json(p)| p.paused) {
+        Some(v) => v,
+        None => !state.ledger.is_paused(),
+    };
+    state.ledger.set_paused(next);
+    Json(serde_json::json!({ "paused": next }))
+}
+
+async fn demo_handler(State(state): State<ProxyState>) -> impl IntoResponse {
+    match crate::replay::run_demo_into_ledger(&state.ledger) {
+        Ok(report) => (StatusCode::OK, Json(serde_json::json!(report))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
+    }
 }
 
 async fn proxy_handler(State(state): State<ProxyState>, req: Request<Body>) -> Response<Body> {

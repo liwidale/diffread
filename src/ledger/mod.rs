@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 use dashmap::DashMap;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 
@@ -115,6 +115,7 @@ pub struct TurnTransformOutcome {
 pub struct SessionLedger {
     config: Config,
     started_at: DateTime<Utc>,
+    paused: AtomicBool,
     sessions: DashMap<String, SessionState>,
     events: Mutex<VecDeque<ReadEvent>>,
     timeline: Mutex<VecDeque<TurnSegment>>,
@@ -126,6 +127,7 @@ impl SessionLedger {
     pub fn new(config: Config) -> Arc<Self> {
         let (tx, _) = broadcast::channel(512);
         Arc::new(Self {
+            paused: AtomicBool::new(config.dry_run),
             config,
             started_at: Utc::now(),
             sessions: DashMap::new(),
@@ -138,6 +140,14 @@ impl SessionLedger {
 
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::Relaxed)
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::Relaxed);
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<ReadEvent> {
@@ -224,6 +234,7 @@ impl SessionLedger {
         let mut replacements = HashMap::new();
         let mut new_events = Vec::new();
 
+        let is_passthrough_mode = self.config.dry_run || self.is_paused();
         for read in reads {
             // Replay frozen substitution byte-for-byte so prior turns never mutate the KV prefix.
             if let Some(frozen) = session.frozen.get(&read.call_id) {
@@ -232,6 +243,52 @@ impl SessionLedger {
                 {
                     replacements.insert(read.call_id.clone(), text.clone());
                 }
+                continue;
+            }
+
+            if self.is_paused() && !self.config.dry_run {
+                session
+                    .frozen
+                    .insert(read.call_id.clone(), FrozenSubstitution::Passthrough);
+                let raw_tokens = estimate_tokens(&read.raw_content);
+                session.reads_total += 1;
+                session.raw_read_tokens += raw_tokens as u64;
+                session.sent_read_tokens += raw_tokens as u64;
+                let event = ReadEvent {
+                    id: self.next_event_id.fetch_add(1, Ordering::Relaxed),
+                    timestamp: Utc::now(),
+                    session_id: session_id.to_string(),
+                    agent: agent.to_string(),
+                    protocol: protocol.to_string(),
+                    turn_index: current_turn,
+                    call_id: read.call_id.clone(),
+                    file_path: read.path.clone(),
+                    source_tool: read.source_tool.clone(),
+                    action: ReadAction::Passthrough,
+                    reason: "paused by user".into(),
+                    raw_bytes: read.raw_content.len(),
+                    sent_bytes: read.raw_content.len(),
+                    raw_tokens,
+                    sent_tokens: raw_tokens,
+                    saved_tokens: 0,
+                    lines_added: 0,
+                    lines_removed: 0,
+                    baseline_turn: None,
+                    dry_run: true,
+                    kv_preserved: true,
+                    diff_preview: None,
+                    raw_preview: Some(truncate_preview(&read.raw_content, 1600)),
+                };
+                self.push_event(event.clone());
+                self.push_timeline(TurnSegment {
+                    turn: current_turn,
+                    session_id: session_id.to_string(),
+                    action: ReadAction::Passthrough,
+                    raw_tokens,
+                    sent_tokens: raw_tokens,
+                    kv_intact: true,
+                });
+                new_events.push(event);
                 continue;
             }
 
@@ -395,7 +452,7 @@ impl SessionLedger {
                 lines_added: added,
                 lines_removed: removed,
                 baseline_turn,
-                dry_run: self.config.dry_run,
+                dry_run: is_passthrough_mode,
                 kv_preserved: true,
                 diff_preview: sent_text.as_ref().map(|s| truncate_preview(s, 4096)),
                 raw_preview: Some(truncate_preview(&read.raw_content, 1600)),
@@ -572,6 +629,7 @@ impl SessionLedger {
         DashboardSnapshot {
             started_at: self.started_at,
             dry_run: self.config.dry_run,
+            paused: self.is_paused(),
             total_reads,
             total_deduped,
             stubs_served,

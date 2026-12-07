@@ -2,7 +2,7 @@ use crate::config::Config;
 use crate::engine::normalize::estimate_tokens;
 use crate::ledger::SessionLedger;
 use crate::protocol::{ProtocolKind, detect_protocol, transform_request};
-use crate::telemetry::DashboardSnapshot;
+use crate::telemetry::{ApiUsageSample, DashboardSnapshot};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -35,11 +35,34 @@ pub struct BenchmarkReport {
     pub turns: Vec<TurnComparison>,
 }
 
+pub fn run_demo_into_ledger(ledger: &SessionLedger) -> Result<BenchmarkReport, String> {
+    let was_paused = ledger.is_paused();
+    if was_paused {
+        ledger.set_paused(false);
+    }
+    let res = run_benchmark_with_ledger(None, 6, ledger, true);
+    if was_paused {
+        ledger.set_paused(true);
+    }
+    res
+}
+
 pub fn run_benchmark(
     file_path: Option<&Path>,
     read_count: usize,
     cfg: &Config,
 ) -> Result<BenchmarkReport, String> {
+    let ledger = SessionLedger::new(cfg.clone());
+    run_benchmark_with_ledger(file_path, read_count, &ledger, false)
+}
+
+fn run_benchmark_with_ledger(
+    file_path: Option<&Path>,
+    read_count: usize,
+    ledger: &SessionLedger,
+    record_sample_usage: bool,
+) -> Result<BenchmarkReport, String> {
+    let cfg = ledger.config();
     let (file_label, base_lines) = match file_path {
         Some(p) => {
             let content = std::fs::read_to_string(p)
@@ -61,7 +84,6 @@ pub fn run_benchmark(
         ),
     };
 
-    let ledger = SessionLedger::new(cfg.clone());
     let total_reads = read_count.max(2);
     let mut messages: Vec<Value> = vec![json!({
         "role": "user",
@@ -110,7 +132,7 @@ pub fn run_benchmark(
                             ProtocolKind::AnthropicMessages,
                             "claude-code",
                             &b,
-                            &ledger,
+                            ledger,
                         );
                     }
                 }
@@ -150,7 +172,7 @@ pub fn run_benchmark(
             ProtocolKind::AnthropicMessages,
             "claude-code",
             &raw_bytes,
-            &ledger,
+            ledger,
         );
 
         let snap = ledger.snapshot();
@@ -159,6 +181,19 @@ pub fn run_benchmark(
         let action = last_ev
             .map(|e| format!("{:?}", e.action).to_ascii_lowercase())
             .unwrap_or_else(|| "full".into());
+
+        if record_sample_usage && let Some(ref sid) = transformed.session_id {
+            ledger.record_api_usage(
+                sid,
+                ApiUsageSample {
+                    input_tokens: sent_tokens as u64,
+                    cache_read_tokens: cum_sent as u64,
+                    cache_creation_tokens: if turn == 1 { sent_tokens as u64 } else { 0 },
+                    output_tokens: 180,
+                    model: Some("claude-sonnet-4-6".into()),
+                },
+            );
+        }
 
         cum_raw += raw_tokens;
         cum_sent += sent_tokens;

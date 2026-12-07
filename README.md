@@ -79,7 +79,17 @@ Run `diffread` with no arguments to open the arrow-key menu:
 diffread
 ```
 
-From the menu you can configure any of the 16 CLI, IDE and Desktop agents, start or install the background login service, launch a wrapped agent session, edit thresholds in `~/.diffread/config.toml`, open the live web inspector or run the A/B token benchmark without memorizing flags.
+From the menu you can run the first-time quick setup for detected CLI, IDE and Desktop agents, pause or resume deduplication in one click, run `diffread doctor` self-checks, switch between `Balanced`, `Safe` and `Max savings` presets, open the live web dashboard (with a built-in 6-step demo) or update and uninstall DiffRead without memorizing flags.
+
+Quick diagnostic and control commands are also available directly:
+
+```bash
+diffread doctor --fix
+diffread pause
+diffread resume
+diffread update
+diffread uninstall
+```
 
 ### Wrap any single agent session
 
