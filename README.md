@@ -9,7 +9,7 @@
 <h1 align="center">DiffRead</h1>
 
 <p align="center">
-  KV-cache-safe diff deduplicator for local file reads across coding agents.
+  Cut duplicate file-read tokens by up to 80% in Claude Code, Cursor &amp; Codex without breaking provider KV cache.
 </p>
 
 <p align="center">
