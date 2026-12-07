@@ -435,50 +435,49 @@
       </span>
     </div>
     <div class="header-actions">
-      <button id="pause-btn" type="button" data-i18n="pause">Pause</button>
-      <button id="demo-btn" class="primary" type="button" data-i18n="run_demo">Run demo</button>
-      <button id="lang-btn" type="button">EN / RU</button>
-      <button id="export-btn" type="button" data-i18n="export">Export JSON</button>
-      <button id="reset-btn" type="button" data-i18n="reset">Clear</button>
+      <button id="pause-btn" type="button">Pause</button>
+      <button id="demo-btn" class="primary" type="button">Run demo</button>
+      <button id="export-btn" type="button">Export JSON</button>
+      <button id="reset-btn" type="button">Clear</button>
     </div>
   </header>
 
   <main>
     <section class="kpi-grid">
       <div class="card">
-        <div class="kpi-label" data-i18n="kpi_saved">Tokens saved</div>
+        <div class="kpi-label">Tokens saved</div>
         <div class="kpi-value mono accent-green" id="kpi-saved">0</div>
         <div class="kpi-sub mono" id="kpi-saved-sub">0.0% across 0 reads</div>
-        <div class="kpi-explain" data-i18n="exp_saved">Duplicate file lines skipped on re-reads.</div>
+        <div class="kpi-explain">Duplicate file lines skipped on re-reads.</div>
       </div>
       <div class="card">
-        <div class="kpi-label" data-i18n="kpi_kv">KV cache integrity</div>
+        <div class="kpi-label">KV cache integrity</div>
         <div class="kpi-value mono" id="kpi-kv">100.0%</div>
         <div class="kpi-sub mono" id="kpi-kv-sub">0 prefix breaks</div>
-        <div class="kpi-explain" data-i18n="exp_kv">Prior turns stay unchanged so provider prompt cache hits stay intact.</div>
+        <div class="kpi-explain">Prior turns stay unchanged so provider prompt cache hits stay intact.</div>
       </div>
       <div class="card">
-        <div class="kpi-label" data-i18n="kpi_runway">Context runway</div>
+        <div class="kpi-label">Context runway</div>
         <div class="kpi-value mono accent-amber" id="kpi-runway">1.00x</div>
         <div class="kpi-sub mono" id="kpi-runway-sub">0 diffs · 0 stubs</div>
-        <div class="kpi-explain" data-i18n="exp_runway">How much longer your session runs before hitting context limits.</div>
+        <div class="kpi-explain">How much longer your session runs before hitting context limits.</div>
       </div>
       <div class="card">
-        <div class="kpi-label" data-i18n="kpi_cost">Estimated savings</div>
+        <div class="kpi-label">Estimated savings</div>
         <div class="kpi-value mono" id="kpi-cost">$0.000</div>
         <div class="kpi-sub mono" id="kpi-cost-sub">0 active sessions</div>
-        <div class="kpi-explain" data-i18n="exp_cost">Estimated API input cost avoided at standard token rates.</div>
+        <div class="kpi-explain">Estimated API input cost avoided at standard token rates.</div>
       </div>
     </section>
 
     <section class="card timeline-card">
       <div class="section-head">
-        <div class="section-title" data-i18n="timeline_title">Prefix timeline (each block width matches tokens sent)</div>
+        <div class="section-title">Prefix timeline (each block width matches tokens sent)</div>
         <div class="legend">
-          <span class="legend-item"><span class="swatch" style="background:var(--green)"></span><span data-i18n="leg_full">First full read</span></span>
-          <span class="legend-item"><span class="swatch" style="background:var(--amber)"></span><span data-i18n="leg_diff">Compact diff</span></span>
-          <span class="legend-item"><span class="swatch" style="background:var(--blue)"></span><span data-i18n="leg_stub">Unchanged stub</span></span>
-          <span class="legend-item"><span class="swatch" style="background:var(--red)"></span><span data-i18n="leg_compact">Compaction reset</span></span>
+          <span class="legend-item"><span class="swatch" style="background:var(--green)"></span><span>First full read</span></span>
+          <span class="legend-item"><span class="swatch" style="background:var(--amber)"></span><span>Compact diff</span></span>
+          <span class="legend-item"><span class="swatch" style="background:var(--blue)"></span><span>Unchanged stub</span></span>
+          <span class="legend-item"><span class="swatch" style="background:var(--red)"></span><span>Compaction reset</span></span>
         </div>
       </div>
       <div class="timeline-track" id="timeline-track"></div>
@@ -487,7 +486,7 @@
     <section class="workspace">
       <div class="panel">
         <div class="panel-head">
-          <div class="section-title" data-i18n="stream_title">Intercepted file reads</div>
+          <div class="section-title">Intercepted file reads</div>
           <div class="filters" id="agent-filters"></div>
         </div>
         <div class="table-wrap">
@@ -495,110 +494,47 @@
             <thead>
               <tr>
                 <th>Turn</th>
-                <th data-i18n="col_agent">Agent</th>
-                <th data-i18n="col_file">File</th>
-                <th data-i18n="col_action">Action</th>
-                <th data-i18n="col_tokens">Raw -&gt; Sent</th>
+                <th>Agent</th>
+                <th>File</th>
+                <th>Action</th>
+                <th>Raw -&gt; Sent</th>
                 <th>KV</th>
               </tr>
             </thead>
             <tbody id="events-tbody"></tbody>
           </table>
           <div class="empty" id="empty-state">
-            <p data-i18n="empty">No file reads recorded yet. Use your coding agent normally or run a 6-step refactoring demo to see DiffRead in action.</p>
-            <button id="empty-demo-btn" class="primary" type="button" data-i18n="run_demo_btn">Run live 6-step demo</button>
+            <p>No file reads recorded yet. Use your coding agent normally or run a 6-step refactoring demo to see DiffRead in action.</p>
+            <button id="empty-demo-btn" class="primary" type="button">Run live 6-step demo</button>
           </div>
         </div>
       </div>
 
       <div class="panel">
         <div class="panel-head">
-          <div class="section-title" data-i18n="inspector_title">What was sent to the model</div>
+          <div class="section-title">What was sent to the model</div>
           <div class="filters">
-            <span class="pill active" id="tab-sent" data-i18n="tab_sent">Sent delta</span>
-            <span class="pill" id="tab-raw" data-i18n="tab_raw">Original file</span>
+            <span class="pill active" id="tab-sent">Sent delta</span>
+            <span class="pill" id="tab-raw">Original file</span>
           </div>
         </div>
         <div class="inspector-body" id="inspector-body">
-          <div class="empty"><p data-i18n="select_row">Select a read on the left to see the exact unified diff or stub sent to your model.</p></div>
+          <div class="empty"><p>Select a read on the left to see the exact unified diff or stub sent to your model.</p></div>
         </div>
       </div>
     </section>
   </main>
 
   <script>
-    const DICT = {
-      en: {
-        pause: "Pause",
-        resume: "Resume",
-        run_demo: "Run demo",
-        run_demo_btn: "Run live 6-step demo",
-        export: "Export JSON",
-        reset: "Clear",
-        kpi_saved: "Tokens saved",
-        kpi_kv: "KV cache integrity",
-        kpi_runway: "Context runway",
-        kpi_cost: "Estimated savings",
-        exp_saved: "Duplicate file lines skipped on repeated reads.",
-        exp_kv: "Prior turns stay byte-identical so provider prompt cache stays intact.",
-        exp_runway: "How much longer sessions last before hitting context limits.",
-        exp_cost: "Estimated API input cost avoided at standard token rates.",
-        timeline_title: "Prefix timeline (each block width matches tokens sent)",
-        leg_full: "First full read",
-        leg_diff: "Compact diff",
-        leg_stub: "Unchanged stub",
-        leg_compact: "Compaction reset",
-        stream_title: "Intercepted file reads",
-        col_agent: "Agent",
-        col_file: "File",
-        col_action: "Action",
-        col_tokens: "Raw -> Sent",
-        empty: "No file reads recorded yet. Use your coding agent normally or run a 6-step refactoring demo to see DiffRead in action.",
-        inspector_title: "What was sent to the model",
-        tab_sent: "Sent delta",
-        tab_raw: "Original file",
-        select_row: "Select a read on the left to see the exact unified diff or stub sent to your model.",
-        state_active: "active",
-        state_paused: "paused",
-        state_offline: "offline"
-      },
-      ru: {
-        pause: "Пауза",
-        resume: "Включить",
-        run_demo: "Демо",
-        run_demo_btn: "Запустить демо (6 чтений)",
-        export: "Экспорт JSON",
-        reset: "Очистить",
-        kpi_saved: "Сэкономлено токенов",
-        kpi_kv: "Сохранность KV-кэша",
-        kpi_runway: "Запас контекста",
-        kpi_cost: "Оценка экономии",
-        exp_saved: "Повторные строки файлов, не отправленные в модель заново.",
-        exp_kv: "Старые ходы не меняются ни на байт — кэш провайдера остаётся целым.",
-        exp_runway: "Во сколько раз дольше работает чат до сжатия контекста.",
-        exp_cost: "Примерная экономия на входных токенах API.",
-        timeline_title: "Шкала контекста (ширина блока пропорциональна отправленным токенам)",
-        leg_full: "Первое чтение",
-        leg_diff: "Компактный diff",
-        leg_stub: "Файл не менялся",
-        leg_compact: "Сброс после /compact",
-        stream_title: "Перехваченные чтения файлов",
-        col_agent: "Агент",
-        col_file: "Файл",
-        col_action: "Действие",
-        col_tokens: "Было -> Стало",
-        empty: "Чтений пока нет. Работайте в своём агенте как обычно или запустите демо из 6 шагов рефакторинга.",
-        inspector_title: "Что реально ушло в модель",
-        tab_sent: "Отправленный diff",
-        tab_raw: "Исходный файл",
-        select_row: "Выберите строку слева, чтобы увидеть точный diff или заглушку.",
-        state_active: "активен",
-        state_paused: "пауза",
-        state_offline: "нет связи"
-      }
+    const LABELS = {
+      pause: "Pause",
+      resume: "Resume",
+      select_row: "Select a read on the left to see the exact unified diff or stub sent to your model.",
+      state_active: "active",
+      state_paused: "paused",
+      state_offline: "offline"
     };
 
-    let lang = (navigator.language || "").toLowerCase().startsWith("ru") ? "ru" : "en";
     let snapshot = null;
     let selectedEventId = null;
     let activeAgent = "all";
@@ -616,15 +552,6 @@
         .replace(/>/g, "&gt;");
     }
 
-    function applyI18n() {
-      const table = DICT[lang];
-      document.querySelectorAll("[data-i18n]").forEach((el) => {
-        const key = el.getAttribute("data-i18n");
-        if (table[key]) el.textContent = table[key];
-      });
-      updatePauseUi();
-    }
-
     function updatePauseUi() {
       const paused = snapshot ? Boolean(snapshot.paused) : false;
       const dot = document.getElementById("conn-dot");
@@ -633,16 +560,16 @@
 
       if (!connected) {
         dot.className = "dot offline";
-        txt.textContent = DICT[lang].state_offline;
+        txt.textContent = LABELS.state_offline;
       } else if (paused) {
         dot.className = "dot paused";
-        txt.textContent = DICT[lang].state_paused;
+        txt.textContent = LABELS.state_paused;
       } else {
         dot.className = "dot";
-        txt.textContent = DICT[lang].state_active;
+        txt.textContent = LABELS.state_active;
       }
 
-      btn.textContent = paused ? DICT[lang].resume : DICT[lang].pause;
+      btn.textContent = paused ? LABELS.resume : LABELS.pause;
       btn.className = paused ? "paused-btn" : "";
     }
 
@@ -742,7 +669,7 @@
     function renderInspector(ev) {
       const box = document.getElementById("inspector-body");
       if (!ev) {
-        box.innerHTML = `<div class="empty"><p>${escapeHtml(DICT[lang].select_row)}</p></div>`;
+        box.innerHTML = `<div class="empty"><p>${escapeHtml(LABELS.select_row)}</p></div>`;
         return;
       }
       const codeContent = inspectorTab === "sent"
@@ -799,12 +726,6 @@
     document.getElementById("demo-btn").onclick = triggerDemo;
     document.getElementById("empty-demo-btn").onclick = triggerDemo;
 
-    document.getElementById("lang-btn").onclick = () => {
-      lang = lang === "en" ? "ru" : "en";
-      applyI18n();
-      render();
-    };
-
     document.getElementById("tab-sent").onclick = () => {
       inspectorTab = "sent";
       document.getElementById("tab-sent").classList.add("active");
@@ -836,7 +757,7 @@
       URL.revokeObjectURL(url);
     };
 
-    applyI18n();
+    updatePauseUi();
     fetchState();
     connectStream();
     setInterval(fetchState, 4000);
