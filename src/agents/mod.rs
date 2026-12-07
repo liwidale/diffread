@@ -38,7 +38,7 @@ pub const AGENTS: &[AgentSpec] = &[
     AgentSpec {
         id: "claude-code",
         display_name: "Claude Code",
-        surfaces: "CLI + IDE + Desktop",
+        surfaces: "CLI + Desktop",
         mode: IntegrationMode::ProxyAndHook,
         binaries: &["claude"],
         default_provider: "anthropic",
@@ -393,9 +393,7 @@ pub fn install_agent_in_home(
             write_json_with_backup(&path, &root)?;
             Ok(SetupResult {
                 agent_id: spec.id.into(),
-                summary: format!(
-                    "configured ANTHROPIC_BASE_URL={base}/anthropic (CLI + IDE + Desktop)"
-                ),
+                summary: format!("configured ANTHROPIC_BASE_URL={base}/anthropic (CLI + Desktop)"),
                 path: Some(path),
             })
         }

@@ -8,15 +8,75 @@ use crate::doctor;
 use crate::service;
 use crate::telemetry::DashboardSnapshot;
 use crate::update::{self, UpdateCheck};
-use console::{Term, style};
+use console::{Style, Term, style};
 use dialoguer::theme::ColorfulTheme;
 use dialoguer::{Confirm, Input, MultiSelect, Select};
 use std::process::Command;
 use std::time::Duration;
 
+const REPO_URL: &str = "https://github.com/liwidale/diffread";
+
+const ASCII_LOGO: &[&str] = &[
+    "  ▄▄▄▄▄▄       ▄▄  ▄▄ ▄▄▄▄▄▄                     ",
+    " █▀██▀▀██     ██  ██ █▀██▀▀▀█▄                 █▄",
+    "   ██   ██ ▀▀▄██▄▄██▄  ██▄▄▄█▀                 ██",
+    "   ██   ██ ██ ██  ██   ██▀▀█▄   ▄█▀█▄ ▄▀▀█▄ ▄████",
+    " ▄ ██   ██ ██ ██  ██ ▄ ██  ██   ██▄█▀ ▄█▀██ ██ ██",
+    " ▀██▀███▀ ▄██▄██ ▄██ ▀██▀  ▀██▀▄▀█▄▄▄▄▀█▄██▄█▀███",
+    "              ██  ██                             ",
+    "             ▀▀  ▀▀                              ",
+];
+
+pub(crate) fn diffread_theme() -> ColorfulTheme {
+    ColorfulTheme {
+        defaults_style: Style::new().for_stderr().dim(),
+        prompt_style: Style::new().for_stderr().white(),
+        prompt_prefix: style(">".to_string()).for_stderr().dim(),
+        prompt_suffix: style("·".to_string()).for_stderr().dim(),
+        success_prefix: style("·".to_string()).for_stderr().dim(),
+        success_suffix: style("·".to_string()).for_stderr().dim(),
+        error_prefix: style("x".to_string()).for_stderr().red(),
+        error_style: Style::new().for_stderr().red(),
+        hint_style: Style::new().for_stderr().dim(),
+        values_style: Style::new().for_stderr().white(),
+        active_item_style: Style::new().for_stderr().white().bold(),
+        inactive_item_style: Style::new().for_stderr().dim(),
+        active_item_prefix: style(">".to_string()).for_stderr().white().bold(),
+        inactive_item_prefix: style(" ".to_string()).for_stderr(),
+        checked_item_prefix: style("[x]".to_string()).for_stderr().green(),
+        unchecked_item_prefix: style("[ ]".to_string()).for_stderr().dim(),
+        picked_item_prefix: style(">".to_string()).for_stderr().white(),
+        unpicked_item_prefix: style(" ".to_string()).for_stderr(),
+    }
+}
+
+fn print_ascii_banner() {
+    for line in ASCII_LOGO {
+        let chars: Vec<char> = line.chars().collect();
+        let split = 21.min(chars.len());
+        let left: String = chars[..split].iter().collect();
+        let right: String = chars[split..].iter().collect();
+        println!("{}{}", style(left).white().bold(), style(right).yellow());
+    }
+    println!(
+        "  {}  {}",
+        style(format!("v{}", env!("CARGO_PKG_VERSION"))).dim(),
+        style(REPO_URL).dim()
+    );
+    println!();
+}
+
 pub async fn run_interactive_hub(mut cfg: Config) -> Result<i32, String> {
     let term = Term::stdout();
-    let theme = ColorfulTheme::default();
+    let theme = diffread_theme();
+
+    if cfg.auto_update {
+        tokio::spawn(async {
+            if let Ok(UpdateCheck::UpdateAvailable { .. }) = update::check_latest_release().await {
+                let _ = update::run_self_update();
+            }
+        });
+    }
 
     if Config::is_first_run() {
         run_first_time_wizard(&cfg, &theme, &term).await?;
@@ -84,7 +144,7 @@ pub async fn run_interactive_hub(mut cfg: Config) -> Result<i32, String> {
                 pause_for_enter(&term);
             }
             9 => {
-                if handle_update_or_uninstall(&cfg, &theme, &term).await? {
+                if handle_update_or_uninstall(&mut cfg, &theme, &term).await? {
                     return Ok(0);
                 }
             }
@@ -99,19 +159,12 @@ async fn run_first_time_wizard(
     term: &Term,
 ) -> Result<(), String> {
     let _ = term.clear_screen();
-    println!(
-        "{} {}",
-        style("Welcome to DiffRead").bold(),
-        style(format!("v{}", env!("CARGO_PKG_VERSION"))).dim()
-    );
+    print_ascii_banner();
     println!("{}", style("-".repeat(64)).dim());
     println!("DiffRead trims repeated file reads into small unified diffs without");
     println!("breaking your AI provider's prompt cache.");
     println!();
-    println!(
-        "  - Runs 100% locally on {} (no data leaves your machine)",
-        cfg.base_url()
-    );
+    println!("  - Local proxy on {}", cfg.base_url());
     println!("  - Backs up existing agent configs before making any change");
     println!("  - Can be paused in one click or fully undone anytime");
     println!();
@@ -209,11 +262,7 @@ async fn print_status_header(cfg: &Config) -> Option<DashboardSnapshot> {
         None
     };
 
-    println!(
-        "{} {}",
-        style("DiffRead").bold(),
-        style(format!("v{}", env!("CARGO_PKG_VERSION"))).dim()
-    );
+    print_ascii_banner();
     println!("{}", style("-".repeat(66)).dim());
 
     let proxy_line = if st.healthy {
@@ -243,7 +292,11 @@ async fn print_status_header(cfg: &Config) -> Option<DashboardSnapshot> {
         detected,
         AGENTS.len()
     );
-    println!("  Preset:  {}", cfg.active_preset_name());
+    println!(
+        "  Preset:  {} · Auto-update: {}",
+        cfg.active_preset_name(),
+        if cfg.auto_update { "on" } else { "off" }
+    );
 
     if let Some(ref s) = snap {
         println!(
@@ -494,10 +547,15 @@ async fn handle_open_inspector(cfg: &Config) -> Result<(), String> {
 }
 
 fn handle_settings(cfg: &mut Config, theme: &ColorfulTheme) -> Result<(), String> {
+    let auto_label = format!(
+        "Auto-update [{}] (check GitHub Releases on launch)",
+        if cfg.auto_update { "on" } else { "off" }
+    );
     let items = [
         "Balanced preset (recommended — 35+ lines, up to 38% diff)",
         "Safe preset (strictest accuracy — 60+ lines, up to 25% diff)",
         "Max savings preset (aggressive — 20+ lines, up to 55% diff)",
+        auto_label.as_str(),
         "Advanced settings (port, manual thresholds, dry-run)",
         "Back",
     ];
@@ -506,7 +564,7 @@ fn handle_settings(cfg: &mut Config, theme: &ColorfulTheme) -> Result<(), String
         "Balanced" => 0,
         "Safe" => 1,
         "Max savings" => 2,
-        _ => 3,
+        _ => 4,
     };
 
     let pick = Select::with_theme(theme)
@@ -538,7 +596,18 @@ fn handle_settings(cfg: &mut Config, theme: &ColorfulTheme) -> Result<(), String
             pause_for_enter(&Term::stdout());
             Ok(())
         }
-        Some(3) => handle_advanced_settings(cfg, theme),
+        Some(3) => {
+            cfg.auto_update = !cfg.auto_update;
+            let path = cfg.save()?;
+            println!(
+                "Auto-update is now {} (saved to {}).",
+                if cfg.auto_update { "on" } else { "off" },
+                path.display()
+            );
+            pause_for_enter(&Term::stdout());
+            Ok(())
+        }
+        Some(4) => handle_advanced_settings(cfg, theme),
         _ => Ok(()),
     }
 }
@@ -628,12 +697,18 @@ fn handle_advanced_settings(cfg: &mut Config, theme: &ColorfulTheme) -> Result<(
 }
 
 async fn handle_update_or_uninstall(
-    cfg: &Config,
+    cfg: &mut Config,
     theme: &ColorfulTheme,
     term: &Term,
 ) -> Result<bool, String> {
+    let toggle_label = if cfg.auto_update {
+        "Disable auto-update (currently on)"
+    } else {
+        "Enable auto-update (currently off)"
+    };
     let items = [
-        "Check for updates",
+        "Check for updates now",
+        toggle_label,
         "Remove agent integrations only (keep DiffRead installed)",
         "Completely uninstall DiffRead from this computer",
         "Back",
@@ -672,10 +747,21 @@ async fn handle_update_or_uninstall(
             Ok(false)
         }
         Some(1) => {
-            handle_configure_agents(cfg, theme, true).await?;
+            cfg.auto_update = !cfg.auto_update;
+            let path = cfg.save()?;
+            println!(
+                "Auto-update is now {} (saved to {}).",
+                if cfg.auto_update { "on" } else { "off" },
+                path.display()
+            );
+            pause_for_enter(term);
             Ok(false)
         }
         Some(2) => {
+            handle_configure_agents(cfg, theme, true).await?;
+            Ok(false)
+        }
+        Some(3) => {
             let confirm = Confirm::with_theme(theme)
                 .with_prompt(
                     "Revert all agent configs, stop the service and remove DiffRead completely",

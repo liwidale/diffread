@@ -25,6 +25,7 @@ pub struct Config {
     pub bind: String,
     pub port: u16,
     pub dry_run: bool,
+    pub auto_update: bool,
     pub min_lines: usize,
     pub min_bytes: usize,
     pub max_diff_ratio: f64,
@@ -56,6 +57,7 @@ impl Default for Config {
             bind: "127.0.0.1".into(),
             port: 4789,
             dry_run: false,
+            auto_update: false,
             min_lines: 35,
             min_bytes: 1024,
             max_diff_ratio: 0.38,
@@ -156,6 +158,7 @@ impl Config {
         self.bind = other.bind;
         self.port = other.port;
         self.dry_run = other.dry_run;
+        self.auto_update = other.auto_update;
         self.min_lines = other.min_lines;
         self.min_bytes = other.min_bytes;
         self.max_diff_ratio = other.max_diff_ratio;
@@ -181,6 +184,9 @@ impl Config {
         }
         if let Ok(v) = std::env::var("DIFFREAD_DRY_RUN") {
             self.dry_run = matches!(v.as_str(), "1" | "true" | "TRUE" | "yes");
+        }
+        if let Ok(v) = std::env::var("DIFFREAD_AUTO_UPDATE") {
+            self.auto_update = matches!(v.as_str(), "1" | "true" | "TRUE" | "yes");
         }
         if let Ok(v) = std::env::var("DIFFREAD_MIN_LINES")
             && let Ok(n) = v.parse::<usize>()
@@ -231,6 +237,7 @@ impl Config {
             "bind = \"{}\"\n\
              port = {}\n\
              dry_run = {}\n\
+             auto_update = {}\n\
              min_lines = {}\n\
              min_bytes = {}\n\
              max_diff_ratio = {:.2}\n\
@@ -240,6 +247,7 @@ impl Config {
             self.bind,
             self.port,
             self.dry_run,
+            self.auto_update,
             self.min_lines,
             self.min_bytes,
             self.max_diff_ratio,
@@ -271,6 +279,9 @@ fn parse_toml_config(raw: &str) -> Result<Config, String> {
     }
     if let Some(v) = doc.get("dry_run").and_then(|i| i.as_bool()) {
         cfg.dry_run = v;
+    }
+    if let Some(v) = doc.get("auto_update").and_then(|i| i.as_bool()) {
+        cfg.auto_update = v;
     }
     if let Some(v) = doc.get("min_lines").and_then(|i| i.as_integer())
         && let Ok(n) = usize::try_from(v)

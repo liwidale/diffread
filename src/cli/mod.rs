@@ -128,10 +128,14 @@ pub enum Commands {
         #[arg(long)]
         port: Option<u16>,
     },
-    /// Check for a newer release and optionally install it.
+    /// Check for a newer release, install it, or toggle auto-update.
     Update {
         #[arg(long)]
         check: bool,
+        #[arg(long, conflicts_with = "auto_off")]
+        auto_on: bool,
+        #[arg(long, conflicts_with = "auto_on")]
+        auto_off: bool,
     },
     /// Revert all agent configs, stop the background service and remove DiffRead.
     Uninstall {
@@ -190,7 +194,11 @@ pub async fn execute() -> i32 {
         Some(Commands::Doctor { fix, json }) => run_doctor(&cfg, fix, json).await,
         Some(Commands::Pause { port }) => run_pause_cmd(cfg, port, true).await,
         Some(Commands::Resume { port }) => run_pause_cmd(cfg, port, false).await,
-        Some(Commands::Update { check }) => run_update_cmd(check).await,
+        Some(Commands::Update {
+            check,
+            auto_on,
+            auto_off,
+        }) => run_update_cmd(cfg, check, auto_on, auto_off).await,
         Some(Commands::Uninstall { yes }) => run_uninstall_cmd(&cfg, yes),
         None if !cli.trailing.is_empty() => run_wrapped(cfg, false, 0, cli.trailing).await,
         None if Term::stdout().is_term() && std::io::stdin().is_terminal() => {
@@ -408,7 +416,7 @@ async fn run_setup(
         } else {
             "Select agents to configure with DiffRead"
         };
-        let picks = MultiSelect::new()
+        let picks = MultiSelect::with_theme(&interactive::diffread_theme())
             .with_prompt(prompt)
             .items(&items)
             .defaults(&defaults)
@@ -456,7 +464,7 @@ async fn run_setup(
         println!("  {:<15} {msg}", "service");
     } else if has_desktop && !service::check_health(cfg).await {
         if !non_interactive && Term::stdout().is_term() {
-            let install_now = Confirm::new()
+            let install_now = Confirm::with_theme(&interactive::diffread_theme())
                 .with_prompt(
                     "Install and start the DiffRead background service so Desktop apps can connect automatically",
                 )
@@ -736,7 +744,22 @@ async fn run_pause_cmd(mut cfg: Config, port: Option<u16>, paused: bool) -> Resu
     Ok(0)
 }
 
-async fn run_update_cmd(check_only: bool) -> Result<i32, String> {
+async fn run_update_cmd(
+    mut cfg: Config,
+    check_only: bool,
+    auto_on: bool,
+    auto_off: bool,
+) -> Result<i32, String> {
+    if auto_on || auto_off {
+        cfg.auto_update = auto_on;
+        let path = cfg.save()?;
+        println!(
+            "Auto-update is now {} (saved to {}).",
+            if cfg.auto_update { "on" } else { "off" },
+            path.display()
+        );
+        return Ok(0);
+    }
     match update::check_latest_release().await? {
         UpdateCheck::UpToDate { current } => {
             println!("DiffRead {current} is already up to date.");
@@ -759,7 +782,7 @@ fn run_uninstall_cmd(cfg: &Config, yes: bool) -> Result<i32, String> {
         if !Term::stdout().is_term() || !std::io::stdin().is_terminal() {
             return Err("confirmation required — pass `--yes` in non-interactive mode".into());
         }
-        let ok = Confirm::new()
+        let ok = Confirm::with_theme(&interactive::diffread_theme())
             .with_prompt(
                 "Revert all agent configs, stop the background service and remove DiffRead",
             )
