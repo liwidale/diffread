@@ -131,23 +131,23 @@ Coding agents re-read the same source files across turns after running formatter
 <details>
 <summary>Proxy routes and hook targets</summary>
 
-| Agent | Surfaces | Mode | Primary route |
+| Agent | Surfaces | Mode | Integration target |
 | --- | --- | --- | --- |
-| `claude-code` | CLI + Desktop | Proxy + hook | `ANTHROPIC_BASE_URL=http://127.0.0.1:4789/anthropic` |
-| `opencode` | CLI + Desktop | Proxy | `ANTHROPIC_BASE_URL=http://127.0.0.1:4789/anthropic` |
-| `codex` | CLI + IDE + Desktop | Proxy | `OPENAI_BASE_URL=http://127.0.0.1:4789/openai/v1` |
-| `antigravity` | CLI + IDE + Desktop | Hook + proxy | `~/.gemini/config/hooks.json` (`PostToolUse`) |
-| `github-copilot` | CLI + IDE | Proxy + hook | `OPENAI_BASE_URL=http://127.0.0.1:4789/copilot` |
-| `factory-droid` | CLI + IDE | Proxy + hook | `ANTHROPIC_BASE_URL=http://127.0.0.1:4789/anthropic` |
-| `pi` | CLI | Proxy | `ANTHROPIC_BASE_URL=http://127.0.0.1:4789/anthropic` |
-| `oh-my-pi` | CLI | Proxy | `ANTHROPIC_BASE_URL=http://127.0.0.1:4789/anthropic` |
-| `cline` | CLI + IDE | Proxy + hook | `ANTHROPIC_BASE_URL=http://127.0.0.1:4789/anthropic` |
+| `claude-code` | CLI + Desktop | Hook + proxy | `~/.claude/settings.json` (`PreToolUse` `Read`, works with OAuth and API key) |
+| `opencode` | CLI + Desktop | Proxy | `~/.config/opencode/opencode.json` (`provider.*.options.baseURL`) |
+| `codex` | CLI + IDE + Desktop | Hook + proxy | `~/.codex/hooks.json` (`PreToolUse`, works with OAuth and API key) |
+| `antigravity` | CLI + IDE + Desktop | Hook + proxy | `~/.gemini/config/hooks.json` (`PostToolUse` `overwriteResult`, works with OAuth) |
+| `github-copilot` | CLI + IDE | Hook + proxy | `~/.copilot/hooks/diffread.json` (`preToolUse`, bash + powershell) |
+| `factory-droid` | CLI + IDE | Hook + proxy | `~/.factory/settings.json` (`PreToolUse` `Read`) |
+| `pi` | CLI | Extension + proxy | `~/.pi/agent/extensions/diffread.ts` (`tool_result`) |
+| `oh-my-pi` | CLI | Extension + proxy | `~/.omp/agent/extensions/diffread.ts` (`tool_result`) |
+| `cline` | CLI + IDE | Hook + proxy | `~/Documents/Cline/Hooks/PreToolUse` (`.ps1` on Windows) |
 | `cursor` | CLI + IDE | Hook + BYOK proxy | `~/.cursor/hooks.json` (`beforeReadFile`) |
-| `grok-build` | CLI | Proxy | `XAI_BASE_URL=http://127.0.0.1:4789/xai/v1` |
-| `kilo-code` | CLI + IDE | Proxy | `OPENROUTER_BASE_URL=http://127.0.0.1:4789/openrouter/v1` |
-| `amp` | CLI | Proxy | `ANTHROPIC_BASE_URL=http://127.0.0.1:4789/anthropic` |
-| `kimi-code` | CLI | Proxy | `KIMI_BASE_URL=http://127.0.0.1:4789/moonshot/v1` |
-| `zcode` | CLI + Desktop | Proxy | `ZAI_BASE_URL=http://127.0.0.1:4789/zai/v4` |
+| `grok-build` | CLI | Hook + proxy | `~/.grok/hooks/diffread.json` (`PreToolUse`) |
+| `kilo-code` | CLI + IDE | Proxy | `~/.config/kilo/kilo.jsonc` (`provider.*.options.baseURL`) |
+| `amp` | CLI | Proxy | `~/.config/amp/settings.json` (`amp.url` custom gateway) |
+| `kimi-code` | CLI | Hook + proxy | `~/.kimi-code/config.toml` (`[[hooks]]` `PreToolUse`) |
+| `zcode` | CLI + Desktop | Proxy | `~/.zcode/cli/config.json` (`provider.zai.options.baseURL`) |
 | `deepseek` | CLI | Proxy | `DEEPSEEK_BASE_URL=http://127.0.0.1:4789/deepseek/v1` |
 
 </details>

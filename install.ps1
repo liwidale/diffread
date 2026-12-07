@@ -99,10 +99,8 @@ try {
     Expand-Archive -Path $zipPath -DestinationPath $tmpDir -Force
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
     $destExe = Join-Path $InstallDir "diffread.exe"
-    $oldExe = "$destExe.old"
-    if (Test-Path $oldExe) {
-        Remove-Item -Path $oldExe -Force -ErrorAction SilentlyContinue
-    }
+    Get-ChildItem -Path $InstallDir -Filter "diffread.exe.old*" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    $oldExe = "$destExe.old." + [System.Guid]::NewGuid().ToString("N").Substring(0, 8)
     if (Test-Path $destExe) {
         try {
             Move-Item -Path $destExe -Destination $oldExe -Force
@@ -113,9 +111,7 @@ try {
         }
     }
     Copy-Item -Path (Join-Path $tmpDir "diffread.exe") -Destination $destExe -Force
-    if (Test-Path $oldExe) {
-        Remove-Item -Path $oldExe -Force -ErrorAction SilentlyContinue
-    }
+    Get-ChildItem -Path $InstallDir -Filter "diffread.exe.old*" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 
     Add-ToUserPath $InstallDir
     Write-Host "Installed diffread $version to $destExe"

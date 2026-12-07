@@ -63,11 +63,11 @@ pub const AGENTS: &[AgentSpec] = &[
         id: "codex",
         display_name: "Codex",
         surfaces: "CLI + IDE + Desktop",
-        mode: IntegrationMode::Proxy,
+        mode: IntegrationMode::ProxyAndHook,
         binaries: &["codex"],
         default_provider: "openai",
         env_mappings: &[("OPENAI_BASE_URL", "/openai/v1")],
-        hook_supported: false,
+        hook_supported: true,
     },
     AgentSpec {
         id: "antigravity",
@@ -110,7 +110,7 @@ pub const AGENTS: &[AgentSpec] = &[
         id: "pi",
         display_name: "Pi",
         surfaces: "CLI",
-        mode: IntegrationMode::Proxy,
+        mode: IntegrationMode::ProxyAndHook,
         binaries: &["pi"],
         default_provider: "anthropic",
         env_mappings: &[
@@ -118,13 +118,13 @@ pub const AGENTS: &[AgentSpec] = &[
             ("OPENAI_BASE_URL", "/openai/v1"),
             ("GOOGLE_GEMINI_BASE_URL", "/gemini"),
         ],
-        hook_supported: false,
+        hook_supported: true,
     },
     AgentSpec {
         id: "oh-my-pi",
         display_name: "Oh My Pi",
         surfaces: "CLI",
-        mode: IntegrationMode::Proxy,
+        mode: IntegrationMode::ProxyAndHook,
         binaries: &["omp", "oh-my-pi"],
         default_provider: "anthropic",
         env_mappings: &[
@@ -132,7 +132,7 @@ pub const AGENTS: &[AgentSpec] = &[
             ("OPENAI_BASE_URL", "/openai/v1"),
             ("GOOGLE_GEMINI_BASE_URL", "/gemini"),
         ],
-        hook_supported: false,
+        hook_supported: true,
     },
     AgentSpec {
         id: "cline",
@@ -165,11 +165,11 @@ pub const AGENTS: &[AgentSpec] = &[
         id: "grok-build",
         display_name: "Grok Build",
         surfaces: "CLI",
-        mode: IntegrationMode::Proxy,
+        mode: IntegrationMode::ProxyAndHook,
         binaries: &["grok", "grok-build"],
         default_provider: "xai",
         env_mappings: &[("XAI_BASE_URL", "/xai/v1"), ("OPENAI_BASE_URL", "/xai/v1")],
-        hook_supported: false,
+        hook_supported: true,
     },
     AgentSpec {
         id: "kilo-code",
@@ -202,7 +202,7 @@ pub const AGENTS: &[AgentSpec] = &[
         id: "kimi-code",
         display_name: "Kimi Code",
         surfaces: "CLI",
-        mode: IntegrationMode::Proxy,
+        mode: IntegrationMode::ProxyAndHook,
         binaries: &["kimi", "kimi-code"],
         default_provider: "moonshot",
         env_mappings: &[
@@ -211,7 +211,7 @@ pub const AGENTS: &[AgentSpec] = &[
             ("ANTHROPIC_BASE_URL", "/moonshot/anthropic"),
             ("OPENAI_BASE_URL", "/moonshot/v1"),
         ],
-        hook_supported: false,
+        hook_supported: true,
     },
     AgentSpec {
         id: "zcode",
@@ -276,9 +276,16 @@ pub fn is_agent_installed(spec: &AgentSpec) -> bool {
             "cursor" => Some(".cursor"),
             "opencode" => Some(".config/opencode"),
             "factory-droid" => Some(".factory"),
-            "cline" => Some(".cline"),
+            "cline" => Some("Documents/Cline"),
             "github-copilot" => Some(".copilot"),
             "antigravity" => Some(".gemini/antigravity"),
+            "pi" => Some(".pi"),
+            "oh-my-pi" => Some(".omp"),
+            "kimi-code" => Some(".kimi-code"),
+            "grok-build" => Some(".grok"),
+            "kilo-code" => Some(".config/kilo"),
+            "zcode" => Some(".zcode"),
+            "amp" => Some(".config/amp"),
             _ => None,
         };
         if let Some(rel) = dir_hint
@@ -404,11 +411,12 @@ pub fn install_agent_in_home(
             obj.entry("version").or_insert_with(|| json!(1));
             let hooks = ensure_object(obj.entry("hooks").or_insert_with(|| json!({})));
             let cmd = format!("{exe} hook cursor");
-            upsert_hook_entry(hooks, "beforeReadFile", None, &cmd);
+            upsert_flat_hook_entry(hooks, "beforeReadFile", &cmd);
             write_json_with_backup(&path, &root)?;
             Ok(SetupResult {
                 agent_id: spec.id.into(),
-                summary: "installed beforeReadFile hook (CLI + IDE)".into(),
+                summary: "installed flat beforeReadFile hook in ~/.cursor/hooks.json (CLI + IDE)"
+                    .into(),
                 path: Some(path),
             })
         }
@@ -416,15 +424,15 @@ pub fn install_agent_in_home(
             let path = home.join(".claude").join("settings.json");
             let mut root = read_json_or_empty(&path)?;
             let obj = ensure_object(&mut root);
-            let env = ensure_object(obj.entry("env").or_insert_with(|| json!({})));
-            env.insert(
-                "ANTHROPIC_BASE_URL".into(),
-                Value::String(format!("{base}/anthropic")),
-            );
+            let hooks = ensure_object(obj.entry("hooks").or_insert_with(|| json!({})));
+            let cmd = format!("{exe} hook claude-code");
+            upsert_hook_entry(hooks, "PreToolUse", Some("Read"), &cmd);
             write_json_with_backup(&path, &root)?;
             Ok(SetupResult {
                 agent_id: spec.id.into(),
-                summary: format!("configured ANTHROPIC_BASE_URL={base}/anthropic (CLI + Desktop)"),
+                summary:
+                    "installed PreToolUse Read hook in ~/.claude/settings.json (CLI + Desktop, OAuth + API)"
+                        .into(),
                 path: Some(path),
             })
         }
@@ -451,38 +459,42 @@ pub fn install_agent_in_home(
             })
         }
         "codex" => {
-            let path = home.join(".codex").join("config.toml");
-            let state_dir = home.join(".diffread");
-            install_codex_provider(&path, &state_dir, &base)?;
+            let hooks_path = home.join(".codex").join("hooks.json");
+            let mut root = read_json_or_empty(&hooks_path)?;
+            let obj = ensure_object(&mut root);
+            let hooks = ensure_object(obj.entry("hooks").or_insert_with(|| json!({})));
+            let cmd = format!("{exe} hook codex");
+            upsert_hook_entry(
+                hooks,
+                "PreToolUse",
+                Some("Bash|shell|read_file|view_file"),
+                &cmd,
+            );
+            write_json_with_backup(&hooks_path, &root)?;
+
+            let toml_path = home.join(".codex").join("config.toml");
+            enable_codex_hooks_feature(&toml_path)?;
             Ok(SetupResult {
                 agent_id: spec.id.into(),
-                summary: format!(
-                    "activated [model_providers.diffread] ({base}/openai/v1) for CLI + IDE + Desktop"
-                ),
-                path: Some(path),
+                summary:
+                    "installed PreToolUse hook in ~/.codex/hooks.json (CLI + IDE + Desktop, OAuth + API)"
+                        .into(),
+                path: Some(hooks_path),
             })
         }
         "zcode" => {
-            let path = home.join(".zcode").join("settings.json");
+            let path = home.join(".zcode").join("cli").join("config.json");
             let mut root = read_json_or_empty(&path)?;
             let obj = ensure_object(&mut root);
-            let env = ensure_object(obj.entry("env").or_insert_with(|| json!({})));
-            env.insert(
-                "ZAI_BASE_URL".into(),
-                Value::String(format!("{base}/zai/v4")),
-            );
-            env.insert(
-                "OPENAI_BASE_URL".into(),
-                Value::String(format!("{base}/zai/v4")),
-            );
-            env.insert(
-                "ANTHROPIC_BASE_URL".into(),
-                Value::String(format!("{base}/zai/anthropic")),
-            );
+            let providers = ensure_object(obj.entry("provider").or_insert_with(|| json!({})));
+            let zai = ensure_object(providers.entry("zai").or_insert_with(|| json!({})));
+            let opts = ensure_object(zai.entry("options").or_insert_with(|| json!({})));
+            opts.insert("baseURL".into(), Value::String(format!("{base}/zai/v4")));
             write_json_with_backup(&path, &root)?;
+            write_env_profiles_in_dir(&home.join(".diffread"), cfg)?;
             Ok(SetupResult {
                 agent_id: spec.id.into(),
-                summary: "configured ZCode env routes in settings.json (CLI + Desktop)".into(),
+                summary: "configured provider.zai.options.baseURL in ~/.zcode/cli/config.json (CLI + Desktop)".into(),
                 path: Some(path),
             })
         }
@@ -496,38 +508,120 @@ pub fn install_agent_in_home(
             write_json_with_backup(&path, &root)?;
             Ok(SetupResult {
                 agent_id: spec.id.into(),
-                summary: "installed PreToolUse Read hook (CLI + IDE)".into(),
+                summary: "installed PreToolUse Read hook in ~/.factory/settings.json (CLI + IDE)"
+                    .into(),
                 path: Some(path),
             })
         }
         "github-copilot" => {
-            let path = home.join(".copilot").join("hooks.json");
-            let mut root = read_json_or_empty(&path)?;
-            let obj = ensure_object(&mut root);
-            obj.entry("version").or_insert_with(|| json!(1));
-            let hooks = ensure_object(obj.entry("hooks").or_insert_with(|| json!({})));
+            let path = home.join(".copilot").join("hooks").join("diffread.json");
             let cmd = format!("{exe} hook github-copilot");
-            upsert_hook_entry(hooks, "preToolUse", Some("Read|read_file|view_file"), &cmd);
-            write_json_with_backup(&path, &root)?;
+            let payload = json!({
+                "version": 1,
+                "hooks": {
+                    "preToolUse": [
+                        {
+                            "type": "command",
+                            "bash": cmd,
+                            "powershell": cmd,
+                            "timeoutSec": 10
+                        }
+                    ]
+                }
+            });
+            write_json_with_backup(&path, &payload)?;
             Ok(SetupResult {
                 agent_id: spec.id.into(),
-                summary: "installed preToolUse hook (CLI + IDE)".into(),
+                summary: "installed preToolUse hook in ~/.copilot/hooks/diffread.json (CLI + IDE)"
+                    .into(),
                 path: Some(path),
             })
         }
         "cline" => {
-            let path = home.join(".cline").join("diffread-proxy.json");
-            let payload = json!({
-                "anthropicBaseUrl": format!("{base}/anthropic"),
-                "openAiBaseUrl": format!("{base}/openai/v1"),
-                "openRouterBaseUrl": format!("{base}/openrouter/v1"),
-                "hookCommand": format!("{exe} hook cline"),
-            });
-            write_json_with_backup(&path, &payload)?;
+            let path = install_cline_hooks(home)?;
             write_env_profiles_in_dir(&home.join(".diffread"), cfg)?;
             Ok(SetupResult {
                 agent_id: spec.id.into(),
-                summary: "wrote proxy endpoints and updated shell profiles".into(),
+                summary: "installed PreToolUse hook in ~/Documents/Cline/Hooks/ (CLI + IDE)".into(),
+                path: Some(path),
+            })
+        }
+        "pi" => {
+            let path = install_pi_extension(home, ".pi", "pi")?;
+            Ok(SetupResult {
+                agent_id: spec.id.into(),
+                summary: "installed tool_result extension in ~/.pi/agent/extensions/diffread.ts"
+                    .into(),
+                path: Some(path),
+            })
+        }
+        "oh-my-pi" => {
+            let path = install_pi_extension(home, ".omp", "oh-my-pi")?;
+            Ok(SetupResult {
+                agent_id: spec.id.into(),
+                summary: "installed tool_result extension in ~/.omp/agent/extensions/diffread.ts"
+                    .into(),
+                path: Some(path),
+            })
+        }
+        "kimi-code" => {
+            let path = home.join(".kimi-code").join("config.toml");
+            install_kimi_hook(&path, &format!("{exe} hook kimi-code"))?;
+            write_env_profiles_in_dir(&home.join(".diffread"), cfg)?;
+            Ok(SetupResult {
+                agent_id: spec.id.into(),
+                summary: "installed [[hooks]] PreToolUse entry in ~/.kimi-code/config.toml".into(),
+                path: Some(path),
+            })
+        }
+        "grok-build" => {
+            let path = home.join(".grok").join("hooks").join("diffread.json");
+            let mut root = json!({});
+            let obj = ensure_object(&mut root);
+            let hooks = ensure_object(obj.entry("hooks").or_insert_with(|| json!({})));
+            let cmd = format!("{exe} hook grok-build");
+            upsert_hook_entry(hooks, "PreToolUse", Some("Read|read_file"), &cmd);
+            write_json_with_backup(&path, &root)?;
+            write_env_profiles_in_dir(&home.join(".diffread"), cfg)?;
+            Ok(SetupResult {
+                agent_id: spec.id.into(),
+                summary: "installed PreToolUse hook in ~/.grok/hooks/diffread.json".into(),
+                path: Some(path),
+            })
+        }
+        "kilo-code" => {
+            let path = home.join(".config").join("kilo").join("kilo.jsonc");
+            if !path.exists() || read_json_or_empty(&path).is_ok() {
+                let mut root = read_json_or_empty(&path)?;
+                let obj = ensure_object(&mut root);
+                let providers = ensure_object(obj.entry("provider").or_insert_with(|| json!({})));
+                let or = ensure_object(providers.entry("openrouter").or_insert_with(|| json!({})));
+                let opts = ensure_object(or.entry("options").or_insert_with(|| json!({})));
+                opts.insert(
+                    "baseURL".into(),
+                    Value::String(format!("{base}/openrouter/v1")),
+                );
+                write_json_with_backup(&path, &root)?;
+            }
+            write_env_profiles_in_dir(&home.join(".diffread"), cfg)?;
+            Ok(SetupResult {
+                agent_id: spec.id.into(),
+                summary: "configured provider baseURL in ~/.config/kilo/kilo.jsonc (CLI + IDE)"
+                    .into(),
+                path: Some(path),
+            })
+        }
+        "amp" => {
+            let path = home.join(".config").join("amp").join("settings.json");
+            let mut root = read_json_or_empty(&path)?;
+            let obj = ensure_object(&mut root);
+            obj.insert("amp.url".into(), Value::String(format!("{base}/anthropic")));
+            write_json_with_backup(&path, &root)?;
+            write_env_profiles_in_dir(&home.join(".diffread"), cfg)?;
+            Ok(SetupResult {
+                agent_id: spec.id.into(),
+                summary: "configured amp.url gateway override in ~/.config/amp/settings.json"
+                    .into(),
                 path: Some(path),
             })
         }
@@ -622,28 +716,40 @@ pub fn uninstall_agent_in_home(spec: &AgentSpec, home: &Path) -> Result<SetupRes
             })
         }
         "codex" => {
-            let path = home.join(".codex").join("config.toml");
+            let hooks_path = home.join(".codex").join("hooks.json");
+            if hooks_path.exists() {
+                let mut root = read_json_or_empty(&hooks_path)?;
+                remove_diffread_hooks(&mut root);
+                write_json_with_backup(&hooks_path, &root)?;
+            }
+            let toml_path = home.join(".codex").join("config.toml");
             let state_dir = home.join(".diffread");
-            uninstall_codex_provider(&path, &state_dir)?;
+            uninstall_codex_provider(&toml_path, &state_dir)?;
             Ok(SetupResult {
                 agent_id: spec.id.into(),
-                summary: "removed [model_providers.diffread] and restored previous provider".into(),
-                path: Some(path),
+                summary: "removed DiffRead hooks from ~/.codex/hooks.json".into(),
+                path: Some(hooks_path),
             })
         }
         "zcode" => {
-            let path = home.join(".zcode").join("settings.json");
+            let path = home.join(".zcode").join("cli").join("config.json");
             if path.exists() {
                 let mut root = read_json_or_empty(&path)?;
+                remove_local_provider_base_urls(&mut root);
+                write_json_with_backup(&path, &root)?;
+            }
+            let legacy = home.join(".zcode").join("settings.json");
+            if legacy.exists() {
+                let mut root = read_json_or_empty(&legacy)?;
                 remove_local_env_keys(
                     &mut root,
                     &["ZAI_BASE_URL", "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL"],
                 );
-                write_json_with_backup(&path, &root)?;
+                write_json_with_backup(&legacy, &root)?;
             }
             Ok(SetupResult {
                 agent_id: spec.id.into(),
-                summary: "removed DiffRead env routes from ZCode".into(),
+                summary: "removed DiffRead routes from ZCode".into(),
                 path: Some(path),
             })
         }
@@ -661,15 +767,115 @@ pub fn uninstall_agent_in_home(spec: &AgentSpec, home: &Path) -> Result<SetupRes
             })
         }
         "github-copilot" => {
-            let path = home.join(".copilot").join("hooks.json");
+            let path = home.join(".copilot").join("hooks").join("diffread.json");
             if path.exists() {
-                let mut root = read_json_or_empty(&path)?;
+                let _ = std::fs::remove_file(&path);
+            }
+            let legacy = home.join(".copilot").join("hooks.json");
+            if legacy.exists() {
+                let mut root = read_json_or_empty(&legacy)?;
                 remove_diffread_hooks(&mut root);
-                write_json_with_backup(&path, &root)?;
+                write_json_with_backup(&legacy, &root)?;
             }
             Ok(SetupResult {
                 agent_id: spec.id.into(),
                 summary: "removed DiffRead hooks from GitHub Copilot".into(),
+                path: Some(path),
+            })
+        }
+        "cline" => {
+            uninstall_cline_hooks(home);
+            let legacy = home.join(".cline").join("diffread-proxy.json");
+            if legacy.exists() {
+                let _ = std::fs::remove_file(&legacy);
+            }
+            Ok(SetupResult {
+                agent_id: spec.id.into(),
+                summary: "removed DiffRead PreToolUse hooks from Cline".into(),
+                path: Some(home.join("Documents").join("Cline").join("Hooks")),
+            })
+        }
+        "pi" => {
+            let path = home
+                .join(".pi")
+                .join("agent")
+                .join("extensions")
+                .join("diffread.ts");
+            if path.exists() {
+                let _ = std::fs::remove_file(&path);
+            }
+            Ok(SetupResult {
+                agent_id: spec.id.into(),
+                summary: "removed DiffRead extension from Pi".into(),
+                path: Some(path),
+            })
+        }
+        "oh-my-pi" => {
+            let path = home
+                .join(".omp")
+                .join("agent")
+                .join("extensions")
+                .join("diffread.ts");
+            if path.exists() {
+                let _ = std::fs::remove_file(&path);
+            }
+            Ok(SetupResult {
+                agent_id: spec.id.into(),
+                summary: "removed DiffRead extension from Oh My Pi".into(),
+                path: Some(path),
+            })
+        }
+        "kimi-code" => {
+            let path = home.join(".kimi-code").join("config.toml");
+            uninstall_kimi_hook(&path)?;
+            Ok(SetupResult {
+                agent_id: spec.id.into(),
+                summary: "removed DiffRead hook from ~/.kimi-code/config.toml".into(),
+                path: Some(path),
+            })
+        }
+        "grok-build" => {
+            let path = home.join(".grok").join("hooks").join("diffread.json");
+            if path.exists() {
+                let _ = std::fs::remove_file(&path);
+            }
+            Ok(SetupResult {
+                agent_id: spec.id.into(),
+                summary: "removed DiffRead hook from Grok Build".into(),
+                path: Some(path),
+            })
+        }
+        "kilo-code" => {
+            let path = home.join(".config").join("kilo").join("kilo.jsonc");
+            if path.exists()
+                && let Ok(mut root) = read_json_or_empty(&path)
+            {
+                remove_local_provider_base_urls(&mut root);
+                write_json_with_backup(&path, &root)?;
+            }
+            Ok(SetupResult {
+                agent_id: spec.id.into(),
+                summary: "removed DiffRead baseURL overrides from Kilo Code".into(),
+                path: Some(path),
+            })
+        }
+        "amp" => {
+            let path = home.join(".config").join("amp").join("settings.json");
+            if path.exists() {
+                let mut root = read_json_or_empty(&path)?;
+                if let Some(obj) = root.as_object_mut()
+                    && obj
+                        .get("amp.url")
+                        .and_then(Value::as_str)
+                        .is_some_and(is_local_proxy_url)
+                {
+                    obj.remove("amp.url");
+                }
+                write_json_with_backup(&path, &root)?;
+            }
+            Ok(SetupResult {
+                agent_id: spec.id.into(),
+                summary: "removed DiffRead amp.url override from Amp".into(),
                 path: Some(path),
             })
         }
@@ -710,23 +916,64 @@ pub fn is_agent_configured_in_home(spec: &AgentSpec, home: &Path) -> bool {
         "cursor" => file_contains(&home.join(".cursor").join("hooks.json"), "diffread"),
         "claude-code" => {
             let p = home.join(".claude").join("settings.json");
-            file_contains(&p, "127.0.0.1") || file_contains(&p, "localhost")
+            file_contains(&p, "diffread")
+                || file_contains(&p, "127.0.0.1")
+                || file_contains(&p, "localhost")
         }
         "opencode" => {
             let p = home.join(".config").join("opencode").join("opencode.json");
             file_contains(&p, "127.0.0.1") || file_contains(&p, "localhost")
         }
-        "codex" => file_contains(
-            &home.join(".codex").join("config.toml"),
-            "model_providers.diffread",
-        ),
+        "codex" => {
+            file_contains(&home.join(".codex").join("hooks.json"), "diffread")
+                || file_contains(
+                    &home.join(".codex").join("config.toml"),
+                    "model_providers.diffread",
+                )
+        }
         "zcode" => {
-            let p = home.join(".zcode").join("settings.json");
+            let p = home.join(".zcode").join("cli").join("config.json");
             file_contains(&p, "127.0.0.1") || file_contains(&p, "localhost")
         }
         "factory-droid" => file_contains(&home.join(".factory").join("settings.json"), "diffread"),
-        "github-copilot" => file_contains(&home.join(".copilot").join("hooks.json"), "diffread"),
-        "cline" => home.join(".cline").join("diffread-proxy.json").exists(),
+        "github-copilot" => {
+            home.join(".copilot")
+                .join("hooks")
+                .join("diffread.json")
+                .exists()
+                || file_contains(&home.join(".copilot").join("hooks.json"), "diffread")
+        }
+        "cline" => {
+            let dir = home.join("Documents").join("Cline").join("Hooks");
+            file_contains(&dir.join("PreToolUse"), "diffread")
+                || file_contains(&dir.join("PreToolUse.ps1"), "diffread")
+        }
+        "pi" => home
+            .join(".pi")
+            .join("agent")
+            .join("extensions")
+            .join("diffread.ts")
+            .exists(),
+        "oh-my-pi" => home
+            .join(".omp")
+            .join("agent")
+            .join("extensions")
+            .join("diffread.ts")
+            .exists(),
+        "kimi-code" => file_contains(&home.join(".kimi-code").join("config.toml"), "diffread"),
+        "grok-build" => home
+            .join(".grok")
+            .join("hooks")
+            .join("diffread.json")
+            .exists(),
+        "kilo-code" => {
+            let p = home.join(".config").join("kilo").join("kilo.jsonc");
+            file_contains(&p, "127.0.0.1") || file_contains(&p, "localhost")
+        }
+        "amp" => {
+            let p = home.join(".config").join("amp").join("settings.json");
+            file_contains(&p, "127.0.0.1") || file_contains(&p, "localhost")
+        }
         _ => {
             let dir = home.join(".diffread");
             dir.join("env.sh").exists() || dir.join("env.ps1").exists()
@@ -797,21 +1044,139 @@ fn write_env_profiles_in_dir(dir: &Path, cfg: &Config) -> Result<PathBuf, String
     }
 }
 
-fn current_diffread_command() -> String {
+fn current_diffread_exe_raw() -> String {
     std::env::current_exe()
         .ok()
-        .map(|p| {
-            let s = p.to_string_lossy().to_string();
-            if s.contains(' ') {
-                format!("\"{s}\"")
-            } else {
-                s
-            }
-        })
+        .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_else(|| "diffread".into())
 }
 
-fn install_codex_provider(path: &Path, state_dir: &Path, base: &str) -> Result<(), String> {
+fn current_diffread_command() -> String {
+    let raw = current_diffread_exe_raw();
+    if raw.contains(' ') {
+        format!("\"{raw}\"")
+    } else {
+        raw
+    }
+}
+
+fn enable_codex_hooks_feature(path: &Path) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
+    }
+    let existing = std::fs::read_to_string(path).unwrap_or_default();
+    let mut doc: toml_edit::DocumentMut = existing
+        .parse()
+        .map_err(|e: toml_edit::TomlError| format!("invalid TOML in {}: {e}", path.display()))?;
+    if !doc.contains_key("features") {
+        doc["features"] = toml_edit::Item::Table(toml_edit::Table::new());
+    }
+    doc["features"]["codex_hooks"] = toml_edit::value(true);
+    if path.exists() {
+        let bak = path.with_extension("toml.diffread.bak");
+        if !bak.exists() {
+            let _ = std::fs::copy(path, bak);
+        }
+    }
+    std::fs::write(path, doc.to_string())
+        .map_err(|e| format!("failed to write {}: {e}", path.display()))
+}
+
+fn install_cline_hooks(home: &Path) -> Result<PathBuf, String> {
+    let dir = home.join("Documents").join("Cline").join("Hooks");
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
+    let exe_raw = current_diffread_exe_raw();
+
+    let ps1_path = dir.join("PreToolUse.ps1");
+    let ps1_body = format!(
+        "$raw = [Console]::In.ReadToEnd()\n\
+         if (-not $raw) {{ '{{\"cancel\":false}}'; exit 0 }}\n\
+         $raw | & \"{exe_raw}\" hook cline\n"
+    );
+    std::fs::write(&ps1_path, ps1_body)
+        .map_err(|e| format!("failed to write {}: {e}", ps1_path.display()))?;
+
+    let sh_path = dir.join("PreToolUse");
+    let sh_body = format!("#!/usr/bin/env bash\nexec \"{exe_raw}\" hook cline\n");
+    std::fs::write(&sh_path, sh_body)
+        .map_err(|e| format!("failed to write {}: {e}", sh_path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&sh_path, std::fs::Permissions::from_mode(0o755));
+    }
+
+    if cfg!(windows) {
+        Ok(ps1_path)
+    } else {
+        Ok(sh_path)
+    }
+}
+
+fn uninstall_cline_hooks(home: &Path) {
+    let dir = home.join("Documents").join("Cline").join("Hooks");
+    for name in ["PreToolUse", "PreToolUse.ps1"] {
+        let p = dir.join(name);
+        if file_contains(&p, "diffread") {
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+}
+
+fn install_pi_extension(home: &Path, root_dir: &str, agent_id: &str) -> Result<PathBuf, String> {
+    let dir = home.join(root_dir).join("agent").join("extensions");
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
+    let path = dir.join("diffread.ts");
+    let exe_json = serde_json::to_string(&current_diffread_exe_raw())
+        .unwrap_or_else(|_| "\"diffread\"".into());
+    let script = format!(
+        r#"import {{ execFileSync }} from "node:child_process";
+
+const DIFFREAD_BIN = {exe_json};
+
+export default function diffreadExtension(pi: any): void {{
+  pi.on("tool_result", async (event: any, ctx: any) => {{
+    if (event?.toolName !== "read" || event?.result?.isError) return;
+    try {{
+      const content = event?.result?.content;
+      const text = Array.isArray(content)
+        ? content.map((c: any) => (typeof c?.text === "string" ? c.text : "")).join("\n")
+        : typeof content === "string"
+          ? content
+          : "";
+      const payload = JSON.stringify({{
+        sessionId: ctx?.sessionId ?? ctx?.session?.id ?? "pi-session",
+        cwd: ctx?.cwd ?? process.cwd(),
+        toolName: "read",
+        toolInput: event?.input ?? {{}},
+        inlineContent: text || undefined,
+      }});
+      const out = execFileSync(DIFFREAD_BIN, ["hook", "{agent_id}"], {{
+        input: payload,
+        encoding: "utf8",
+        timeout: 8000,
+      }}).trim();
+      if (!out) return;
+      const parsed = JSON.parse(out);
+      if (parsed?.overwriteResult) {{
+        return {{ content: [{{ type: "text", text: parsed.overwriteResult }}] }};
+      }}
+    }} catch {{
+      // Fail open on hook errors.
+    }}
+  }});
+}}
+"#
+    );
+    std::fs::write(&path, script)
+        .map_err(|e| format!("failed to write {}: {e}", path.display()))?;
+    Ok(path)
+}
+
+fn install_kimi_hook(path: &Path, command: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
@@ -821,24 +1186,22 @@ fn install_codex_provider(path: &Path, state_dir: &Path, base: &str) -> Result<(
         .parse()
         .map_err(|e: toml_edit::TomlError| format!("invalid TOML in {}: {e}", path.display()))?;
 
-    let prev_file = state_dir.join("codex-prev-provider.txt");
-    if let Some(prev) = doc.get("model_provider").and_then(|v| v.as_str())
-        && prev != "diffread"
-    {
-        let _ = std::fs::create_dir_all(state_dir);
-        let _ = std::fs::write(&prev_file, prev);
+    let hooks = doc
+        .entry("hooks")
+        .or_insert_with(|| toml_edit::Item::ArrayOfTables(toml_edit::ArrayOfTables::new()));
+    if let Some(arr) = hooks.as_array_of_tables_mut() {
+        arr.retain(|tbl| {
+            !tbl.get("command")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| s.contains("diffread"))
+        });
+        let mut tbl = toml_edit::Table::new();
+        tbl["event"] = toml_edit::value("PreToolUse");
+        tbl["matcher"] = toml_edit::value("Read|ReadFile|read_file");
+        tbl["command"] = toml_edit::value(command);
+        tbl["timeout"] = toml_edit::value(10);
+        arr.push(tbl);
     }
-
-    doc["model_provider"] = toml_edit::value("diffread");
-    if !doc.contains_key("model_providers") {
-        doc["model_providers"] = toml_edit::Item::Table(toml_edit::Table::new());
-    }
-    let mut tbl = toml_edit::Table::new();
-    tbl["name"] = toml_edit::value("DiffRead Local Proxy");
-    tbl["base_url"] = toml_edit::value(format!("{base}/openai/v1"));
-    tbl["wire_api"] = toml_edit::value("responses");
-    tbl["env_key"] = toml_edit::value("OPENAI_API_KEY");
-    doc["model_providers"]["diffread"] = toml_edit::Item::Table(tbl);
 
     if path.exists() {
         let bak = path.with_extension("toml.diffread.bak");
@@ -848,6 +1211,43 @@ fn install_codex_provider(path: &Path, state_dir: &Path, base: &str) -> Result<(
     }
     std::fs::write(path, doc.to_string())
         .map_err(|e| format!("failed to write {}: {e}", path.display()))
+}
+
+fn uninstall_kimi_hook(path: &Path) -> Result<(), String> {
+    if !path.exists() {
+        return Ok(());
+    }
+    let raw = std::fs::read_to_string(path)
+        .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    if let Ok(mut doc) = raw.parse::<toml_edit::DocumentMut>()
+        && let Some(arr) = doc
+            .get_mut("hooks")
+            .and_then(|h| h.as_array_of_tables_mut())
+    {
+        arr.retain(|tbl| {
+            !tbl.get("command")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| s.contains("diffread"))
+        });
+        std::fs::write(path, doc.to_string())
+            .map_err(|e| format!("failed to write {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn remove_local_provider_base_urls(root: &mut Value) {
+    if let Some(providers) = root.get_mut("provider").and_then(Value::as_object_mut) {
+        for (_, prov_val) in providers.iter_mut() {
+            if let Some(opts) = prov_val.get_mut("options").and_then(Value::as_object_mut)
+                && opts
+                    .get("baseURL")
+                    .and_then(Value::as_str)
+                    .is_some_and(is_local_proxy_url)
+            {
+                opts.remove("baseURL");
+            }
+        }
+    }
 }
 
 fn uninstall_codex_provider(path: &Path, state_dir: &Path) -> Result<(), String> {
@@ -917,6 +1317,20 @@ fn ensure_object(val: &mut Value) -> &mut Map<String, Value> {
     val.as_object_mut().expect("object ensured")
 }
 
+fn upsert_flat_hook_entry(hooks_obj: &mut Map<String, Value>, event_name: &str, command: &str) {
+    let entry = hooks_obj.entry(event_name).or_insert_with(|| json!([]));
+    if !entry.is_array() {
+        *entry = json!([]);
+    }
+    let arr = entry.as_array_mut().expect("array ensured");
+    arr.retain(|item| {
+        !serde_json::to_string(item)
+            .unwrap_or_default()
+            .contains("diffread")
+    });
+    arr.push(json!({ "command": command }));
+}
+
 fn upsert_hook_entry(
     hooks_obj: &mut Map<String, Value>,
     event_name: &str,
@@ -943,7 +1357,8 @@ fn upsert_hook_entry(
         json!([
             {
                 "type": "command",
-                "command": command
+                "command": command,
+                "timeout": 10
             }
         ]),
     );
@@ -1032,75 +1447,112 @@ mod tests {
     }
 
     #[test]
-    fn codex_desktop_activates_and_restores_previous_provider() {
+    fn codex_and_claude_install_native_hooks_without_breaking_oauth() {
         let tmp = tempfile::tempdir().unwrap();
         let cfg = Config::default();
-        let spec = find_agent("codex").unwrap();
 
+        // Codex: hooks.json + codex_hooks feature, preserves existing model_provider.
+        let codex = find_agent("codex").unwrap();
         let codex_dir = tmp.path().join(".codex");
         std::fs::create_dir_all(&codex_dir).unwrap();
-        let codex_file = codex_dir.join("config.toml");
-        std::fs::write(
-            &codex_file,
-            "model = \"gpt-5-codex\"\nmodel_provider = \"openai\"\n",
+        let codex_toml = codex_dir.join("config.toml");
+        std::fs::write(&codex_toml, "model = \"gpt-5-codex\"\n").unwrap();
+
+        install_agent_in_home(codex, &cfg, tmp.path()).unwrap();
+        assert!(is_agent_configured_in_home(codex, tmp.path()));
+        let hooks_val: Value =
+            serde_json::from_str(&std::fs::read_to_string(codex_dir.join("hooks.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            hooks_val["hooks"]["PreToolUse"][0]["matcher"],
+            "Bash|shell|read_file|view_file"
+        );
+        let toml_text = std::fs::read_to_string(&codex_toml).unwrap();
+        assert!(toml_text.contains("codex_hooks = true"));
+        assert!(!toml_text.contains("model_provider = \"diffread\""));
+
+        uninstall_agent_in_home(codex, tmp.path()).unwrap();
+        assert!(!is_agent_configured_in_home(codex, tmp.path()));
+
+        // Claude Code (CLI + Desktop): PreToolUse Read hook in ~/.claude/settings.json.
+        let claude = find_agent("claude-code").unwrap();
+        install_agent_in_home(claude, &cfg, tmp.path()).unwrap();
+        assert!(is_agent_configured_in_home(claude, tmp.path()));
+        let c_val: Value = serde_json::from_str(
+            &std::fs::read_to_string(tmp.path().join(".claude").join("settings.json")).unwrap(),
         )
         .unwrap();
+        assert_eq!(c_val["hooks"]["PreToolUse"][0]["matcher"], "Read");
+        assert!(c_val.get("env").is_none());
 
-        install_agent_in_home(spec, &cfg, tmp.path()).unwrap();
-        let installed = std::fs::read_to_string(&codex_file).unwrap();
-        assert!(installed.contains("model_provider = \"diffread\""));
-        assert!(installed.contains("[model_providers.diffread]"));
-
-        uninstall_agent_in_home(spec, tmp.path()).unwrap();
-        let restored = std::fs::read_to_string(&codex_file).unwrap();
-        assert!(restored.contains("model_provider = \"openai\""));
-        assert!(!restored.contains("[model_providers.diffread]"));
+        uninstall_agent_in_home(claude, tmp.path()).unwrap();
+        assert!(!is_agent_configured_in_home(claude, tmp.path()));
     }
 
     #[test]
-    fn zcode_and_cursor_desktop_roundtrip() {
+    fn all_hook_and_config_adapters_roundtrip() {
         let tmp = tempfile::tempdir().unwrap();
         let cfg = Config::default();
 
-        let zcode = find_agent("zcode").unwrap();
-        install_agent_in_home(zcode, &cfg, tmp.path()).unwrap();
-        let z_path = tmp.path().join(".zcode").join("settings.json");
-        let z_val: Value =
-            serde_json::from_str(&std::fs::read_to_string(&z_path).unwrap()).unwrap();
-        assert_eq!(z_val["env"]["ZAI_BASE_URL"], "http://127.0.0.1:4789/zai/v4");
-        uninstall_agent_in_home(zcode, tmp.path()).unwrap();
-        let z_clean: Value =
-            serde_json::from_str(&std::fs::read_to_string(&z_path).unwrap()).unwrap();
-        assert!(z_clean["env"].get("ZAI_BASE_URL").is_none());
-
+        // Cursor flat beforeReadFile schema
         let cursor = find_agent("cursor").unwrap();
         install_agent_in_home(cursor, &cfg, tmp.path()).unwrap();
-        let c_path = tmp.path().join(".cursor").join("hooks.json");
-        let c_val: Value =
-            serde_json::from_str(&std::fs::read_to_string(&c_path).unwrap()).unwrap();
-        assert_eq!(
-            c_val["hooks"]["beforeReadFile"].as_array().unwrap().len(),
-            1
+        let c_val: Value = serde_json::from_str(
+            &std::fs::read_to_string(tmp.path().join(".cursor").join("hooks.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            c_val["hooks"]["beforeReadFile"][0]["command"]
+                .as_str()
+                .unwrap()
+                .contains("hook cursor")
         );
         uninstall_agent_in_home(cursor, tmp.path()).unwrap();
-        let c_clean: Value =
-            serde_json::from_str(&std::fs::read_to_string(&c_path).unwrap()).unwrap();
-        assert_eq!(
-            c_clean["hooks"]["beforeReadFile"].as_array().unwrap().len(),
-            0
-        );
+        assert!(!is_agent_configured_in_home(cursor, tmp.path()));
 
-        let agy = find_agent("antigravity").unwrap();
-        install_agent_in_home(agy, &cfg, tmp.path()).unwrap();
-        assert!(is_agent_configured_in_home(agy, tmp.path()));
-        let a_path = tmp.path().join(".gemini").join("config").join("hooks.json");
-        let a_val: Value =
-            serde_json::from_str(&std::fs::read_to_string(&a_path).unwrap()).unwrap();
-        assert_eq!(
-            a_val["diffread"]["PostToolUse"][0]["matcher"],
-            "read_file|view_file"
-        );
-        uninstall_agent_in_home(agy, tmp.path()).unwrap();
-        assert!(!is_agent_configured_in_home(agy, tmp.path()));
+        // GitHub Copilot ~/.copilot/hooks/diffread.json with bash + powershell
+        let copilot = find_agent("github-copilot").unwrap();
+        install_agent_in_home(copilot, &cfg, tmp.path()).unwrap();
+        assert!(is_agent_configured_in_home(copilot, tmp.path()));
+        let gh_val: Value = serde_json::from_str(
+            &std::fs::read_to_string(
+                tmp.path()
+                    .join(".copilot")
+                    .join("hooks")
+                    .join("diffread.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(gh_val["hooks"]["preToolUse"][0]["bash"].is_string());
+        assert!(gh_val["hooks"]["preToolUse"][0]["powershell"].is_string());
+        uninstall_agent_in_home(copilot, tmp.path()).unwrap();
+        assert!(!is_agent_configured_in_home(copilot, tmp.path()));
+
+        // Remaining hook and config agents roundtrip cleanly
+        for id in [
+            "antigravity",
+            "cline",
+            "factory-droid",
+            "pi",
+            "oh-my-pi",
+            "kimi-code",
+            "grok-build",
+            "zcode",
+            "kilo-code",
+            "amp",
+        ] {
+            let spec = find_agent(id).unwrap();
+            install_agent_in_home(spec, &cfg, tmp.path()).unwrap();
+            assert!(
+                is_agent_configured_in_home(spec, tmp.path()),
+                "{id} should be configured after install"
+            );
+            uninstall_agent_in_home(spec, tmp.path()).unwrap();
+            assert!(
+                !is_agent_configured_in_home(spec, tmp.path()),
+                "{id} should be clean after uninstall"
+            );
+        }
     }
 }

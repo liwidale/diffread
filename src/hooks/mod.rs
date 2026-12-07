@@ -88,6 +88,8 @@ pub async fn run_hook(agent: &str, cfg: &Config) -> Result<i32, String> {
         .or_else(|| payload.get("sessionId"))
         .or_else(|| payload.get("thread_id"))
         .or_else(|| payload.get("threadId"))
+        .or_else(|| payload.get("taskId"))
+        .or_else(|| payload.get("task_id"))
         .and_then(Value::as_str)
         .unwrap_or("default-hook-session")
         .to_string();
@@ -249,10 +251,7 @@ pub async fn run_hook(agent: &str, cfg: &Config) -> Result<i32, String> {
             emit_allow(agent);
             Ok(0)
         }
-        Some(msg) => {
-            emit_dedup_response(agent, &msg);
-            Ok(0)
-        }
+        Some(msg) => Ok(emit_dedup_response(agent, &msg)),
     }
 }
 
@@ -276,7 +275,26 @@ fn resolve_hook_path(raw: &str, payload: &Value) -> String {
     normalized
 }
 
+fn parse_tool_input_value(val: &Value) -> Value {
+    if let Some(s) = val.as_str()
+        && let Ok(parsed) = serde_json::from_str::<Value>(s)
+    {
+        return parsed;
+    }
+    val.clone()
+}
+
 fn extract_hook_read(agent: &str, payload: &Value) -> Option<HookReadRequest> {
+    let root_call_id = payload
+        .get("tool_use_id")
+        .or_else(|| payload.get("toolUseId"))
+        .and_then(Value::as_str)
+        .map(String::from);
+    let root_inline = payload
+        .get("inlineContent")
+        .and_then(Value::as_str)
+        .map(String::from);
+
     // Cursor beforeReadFile provides file_path and optional content directly at root.
     if let Some(path) = payload.get("file_path").and_then(Value::as_str) {
         let inline_content = payload
@@ -295,7 +313,7 @@ fn extract_hook_read(agent: &str, payload: &Value) -> Option<HookReadRequest> {
                 .map(|v| v as usize),
             inline_content,
             source_tool: "beforeReadFile".into(),
-            call_id: None,
+            call_id: root_call_id,
         });
     }
 
@@ -313,7 +331,8 @@ fn extract_hook_read(agent: &str, payload: &Value) -> Option<HookReadRequest> {
         let call_id = tool_call
             .get("id")
             .and_then(Value::as_str)
-            .map(String::from);
+            .map(String::from)
+            .or(root_call_id);
         return match classify_tool_call(tool_name, tool_args) {
             ToolCallKind::FileRead(target) => {
                 // Antigravity read_file caps single reads at 800 lines when EndLine is omitted.
@@ -338,24 +357,29 @@ fn extract_hook_read(agent: &str, payload: &Value) -> Option<HookReadRequest> {
         };
     }
 
-    let tool_name = payload
+    // Cline PreToolUse may wrap fields under preToolUse.{toolName,parameters}.
+    let tool_container = payload.get("preToolUse").unwrap_or(payload);
+    let tool_name = tool_container
         .get("tool_name")
-        .or_else(|| payload.get("toolName"))
+        .or_else(|| tool_container.get("toolName"))
         .and_then(Value::as_str)?;
-    let tool_input = payload
+    let raw_input = tool_container
         .get("tool_input")
-        .or_else(|| payload.get("toolInput"))
-        .or_else(|| payload.get("input"))
+        .or_else(|| tool_container.get("toolInput"))
+        .or_else(|| tool_container.get("toolArgs"))
+        .or_else(|| tool_container.get("parameters"))
+        .or_else(|| tool_container.get("input"))
         .unwrap_or(&Value::Null);
+    let tool_input = parse_tool_input_value(raw_input);
 
-    match classify_tool_call(tool_name, tool_input) {
+    match classify_tool_call(tool_name, &tool_input) {
         ToolCallKind::FileRead(target) => Some(HookReadRequest {
             file_path: resolve_hook_path(&target.path, payload),
             offset: target.offset,
             limit: target.limit,
-            inline_content: None,
+            inline_content: root_inline,
             source_tool: target.source_tool,
-            call_id: None,
+            call_id: root_call_id,
         }),
         _ => None,
     }
@@ -377,41 +401,89 @@ fn read_file_window(path: &str, offset: Option<usize>, limit: Option<usize>) -> 
     Some(lines[start..end].join("\n"))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum HookActionOutput {
+    StdoutJson { body: Value, exit_code: i32 },
+    StderrBlock { message: String, exit_code: i32 },
+}
+
 fn emit_allow(agent: &str) {
     println!("{}", build_allow_response(agent));
 }
 
 fn build_allow_response(agent: &str) -> Value {
     match agent {
-        "antigravity" => json!({}),
+        "antigravity" | "claude-code" | "codex" | "factory-droid" | "pi" | "oh-my-pi"
+        | "kimi-code" | "grok-build" => json!({}),
         "cursor" => json!({ "permission": "allow" }),
         "github-copilot" => json!({ "permissionDecision": "allow" }),
+        "cline" => json!({ "cancel": false }),
         _ => json!({ "continue": true }),
     }
 }
 
-fn emit_dedup_response(agent: &str, message: &str) {
-    println!("{}", build_dedup_response(agent, message));
+fn emit_dedup_response(agent: &str, message: &str) -> i32 {
+    match build_dedup_output(agent, message) {
+        HookActionOutput::StdoutJson { body, exit_code } => {
+            println!("{body}");
+            exit_code
+        }
+        HookActionOutput::StderrBlock { message, exit_code } => {
+            eprintln!("{message}");
+            exit_code
+        }
+    }
 }
 
-fn build_dedup_response(agent: &str, message: &str) -> Value {
+fn build_dedup_output(agent: &str, message: &str) -> HookActionOutput {
     match agent {
-        "antigravity" => json!({
-            "overwriteResult": message
-        }),
-        "cursor" => json!({
-            "permission": "deny",
-            "user_message": "DiffRead served cached file delta",
-            "agent_message": message
-        }),
-        "github-copilot" => json!({
-            "permissionDecision": "deny",
-            "permissionDecisionReason": message
-        }),
-        _ => json!({
-            "decision": "block",
-            "reason": message
-        }),
+        "antigravity" | "pi" | "oh-my-pi" => HookActionOutput::StdoutJson {
+            body: json!({ "overwriteResult": message }),
+            exit_code: 0,
+        },
+        "claude-code" | "kimi-code" | "grok-build" => HookActionOutput::StdoutJson {
+            body: json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": message
+                }
+            }),
+            exit_code: 0,
+        },
+        "codex" | "factory-droid" => HookActionOutput::StderrBlock {
+            message: message.to_string(),
+            exit_code: 2,
+        },
+        "cursor" => HookActionOutput::StdoutJson {
+            body: json!({
+                "permission": "deny",
+                "user_message": "DiffRead served cached file delta",
+                "agent_message": message
+            }),
+            exit_code: 0,
+        },
+        "github-copilot" => HookActionOutput::StdoutJson {
+            body: json!({
+                "permissionDecision": "deny",
+                "permissionDecisionReason": message
+            }),
+            exit_code: 0,
+        },
+        "cline" => HookActionOutput::StdoutJson {
+            body: json!({
+                "cancel": true,
+                "errorMessage": message
+            }),
+            exit_code: 0,
+        },
+        _ => HookActionOutput::StdoutJson {
+            body: json!({
+                "decision": "block",
+                "reason": message
+            }),
+            exit_code: 0,
+        },
     }
 }
 
@@ -484,8 +556,84 @@ mod tests {
 
         assert_eq!(build_allow_response("antigravity"), json!({}));
         assert_eq!(
-            build_dedup_response("antigravity", "[DiffRead: unchanged]"),
-            json!({ "overwriteResult": "[DiffRead: unchanged]" })
+            build_dedup_output("antigravity", "[DiffRead: unchanged]"),
+            HookActionOutput::StdoutJson {
+                body: json!({ "overwriteResult": "[DiffRead: unchanged]" }),
+                exit_code: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn parses_claude_copilot_cline_and_codex_hook_protocols() {
+        // Claude Code PreToolUse
+        assert_eq!(
+            build_dedup_output("claude-code", "delta"),
+            HookActionOutput::StdoutJson {
+                body: json!({
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": "delta"
+                    }
+                }),
+                exit_code: 0,
+            }
+        );
+
+        // Codex and Factory Droid exit code 2 + stderr
+        assert_eq!(
+            build_dedup_output("codex", "delta"),
+            HookActionOutput::StderrBlock {
+                message: "delta".into(),
+                exit_code: 2,
+            }
+        );
+        assert_eq!(
+            build_dedup_output("factory-droid", "delta"),
+            HookActionOutput::StderrBlock {
+                message: "delta".into(),
+                exit_code: 2,
+            }
+        );
+
+        // GitHub Copilot stringified toolArgs
+        let copilot = json!({
+            "sessionId": "s1",
+            "toolName": "read_file",
+            "toolArgs": "{\"path\":\"/repo/lib.rs\"}"
+        });
+        let req = extract_hook_read("github-copilot", &copilot).expect("copilot string toolArgs");
+        assert_eq!(req.file_path, "/repo/lib.rs");
+        assert_eq!(
+            build_dedup_output("github-copilot", "delta"),
+            HookActionOutput::StdoutJson {
+                body: json!({
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": "delta"
+                }),
+                exit_code: 0,
+            }
+        );
+
+        // Cline nested preToolUse + cancel/errorMessage
+        let cline = json!({
+            "taskId": "task-9",
+            "cwd": "/repo",
+            "preToolUse": {
+                "toolName": "read_file",
+                "parameters": { "path": "src/lib.rs" }
+            }
+        });
+        let creq = extract_hook_read("cline", &cline).expect("cline read");
+        assert_eq!(creq.file_path, "/repo/src/lib.rs");
+        assert_eq!(build_allow_response("cline"), json!({ "cancel": false }));
+        assert_eq!(
+            build_dedup_output("cline", "delta"),
+            HookActionOutput::StdoutJson {
+                body: json!({ "cancel": true, "errorMessage": "delta" }),
+                exit_code: 0,
+            }
         );
     }
 
