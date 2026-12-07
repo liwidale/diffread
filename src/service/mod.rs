@@ -486,6 +486,7 @@ fn uninstall_platform_autostart() -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 const MANAGED_GUI_ENV_KEYS: &[&str] = &[
     "ANTHROPIC_BASE_URL",
     "OPENAI_BASE_URL",

@@ -1,5 +1,9 @@
 <p align="center">
-  <img src=".github/assets/logo.png" width="460" alt="DiffRead">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/logo.png">
+    <source media="(prefers-color-scheme: light)" srcset=".github/assets/logo-light.png">
+    <img src=".github/assets/logo.png" width="420" alt="DiffRead">
+  </picture>
 </p>
 
 <h1 align="center">DiffRead</h1>
@@ -9,11 +13,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/liwidale/diffread/releases/latest"><img src="https://shieldcn.dev/github/release/liwidale/diffread.svg?color=a87855&labelTextColor=000000&valueColor=000000&logoColor=000000" alt="Release"></a>
-  <a href="https://github.com/liwidale/diffread/actions/workflows/ci.yml"><img src="https://shieldcn.dev/github/ci/liwidale/diffread.svg?color=0a0a0a&labelTextColor=8f8f8f&valueColor=ffffff&logoColor=a87855" alt="CI"></a>
-  <img src="https://shieldcn.dev/badge/stack-Rust-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff&logoColor=a87855" alt="Rust">
-  <img src="https://shieldcn.dev/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff&logoColor=a87855" alt="Platform">
-  <a href="LICENSE"><img src="https://shieldcn.dev/github/license/liwidale/diffread.svg?color=0a0a0a&labelTextColor=8f8f8f&valueColor=ffffff&logoColor=a87855" alt="License"></a>
+  <a href="https://github.com/liwidale/diffread/releases/latest"><img src="https://shieldcn.dev/github/release/liwidale/diffread.svg?color=9df0f5&labelTextColor=000000&valueColor=000000&logoColor=000000" alt="Release"></a>
+  <a href="https://github.com/liwidale/diffread/actions/workflows/ci.yml"><img src="https://shieldcn.dev/github/ci/liwidale/diffread.svg?color=0a0a0a&labelTextColor=8f8f8f&valueColor=ffffff&logoColor=9df0f5" alt="CI"></a>
+  <img src="https://shieldcn.dev/badge/stack-Rust-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff&logoColor=9df0f5" alt="Rust">
+  <img src="https://shieldcn.dev/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff&logoColor=9df0f5" alt="Platform">
+  <a href="LICENSE"><img src="https://shieldcn.dev/github/license/liwidale/diffread.svg?color=0a0a0a&labelTextColor=8f8f8f&valueColor=ffffff&logoColor=9df0f5" alt="License"></a>
 </p>
 
 Coding agents re-read the same source files across turns after running formatters, linters, tests or branch switches. Each repeated read injects thousands of duplicate tokens into the prompt and pushes sessions toward compaction. DiffRead sits locally between your coding agent and its model API, replacing repeated reads with a compact unchanged stub or a line-numbered unified diff while keeping every prior turn byte-identical so the provider KV cache stays intact.
@@ -258,7 +262,8 @@ diffread bench --file src/pages/CatalogPage.tsx --reads 6
 
 ## How it works
 
-### Request path and KV-cache preservation
+<details>
+<summary>Request path and KV-cache preservation</summary>
 
 ```mermaid
 flowchart LR
@@ -272,7 +277,10 @@ flowchart LR
   G -->|"Zero-buffer SSE stream + usage tap"| A
 ```
 
-### Per-read decision pipeline
+</details>
+
+<details>
+<summary>Per-read decision pipeline</summary>
 
 ```mermaid
 flowchart TD
@@ -289,6 +297,8 @@ flowchart TD
   G -->|"Yes"| OUT["Return unified diff"]
   G -->|"No"| P2
 ```
+
+</details>
 
 ## Configuration
 

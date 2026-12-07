@@ -56,7 +56,11 @@ fn print_ascii_banner() {
         let split = 21.min(chars.len());
         let left: String = chars[..split].iter().collect();
         let right: String = chars[split..].iter().collect();
-        println!("{}{}", style(left).white().bold(), style(right).yellow());
+        println!(
+            "{}{}",
+            style(left).white().bold(),
+            style(right).cyan().bright()
+        );
     }
     println!(
         "  {}  {}",
