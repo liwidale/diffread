@@ -59,27 +59,21 @@ impl From<&StoredBaseline> for BaselineSnapshot {
     }
 }
 
-pub async fn run_hook(agent: &str, cfg: &Config) -> Result<i32, String> {
+pub async fn run_hook(agent: &str, reset: bool, cfg: &Config) -> Result<i32, String> {
     let mut input_str = String::new();
     std::io::stdin()
         .read_to_string(&mut input_str)
         .map_err(|e| format!("failed to read hook stdin: {e}"))?;
 
     if input_str.trim().is_empty() {
+        if reset {
+            emit_allow(agent);
+        }
         return Ok(0);
     }
 
     let payload: Value =
         serde_json::from_str(&input_str).map_err(|e| format!("invalid hook JSON payload: {e}"))?;
-
-    if payload
-        .get("error")
-        .and_then(Value::as_str)
-        .is_some_and(|e| !e.trim().is_empty())
-    {
-        emit_allow(agent);
-        return Ok(0);
-    }
 
     let conversation_id = payload
         .get("conversation_id")
@@ -93,6 +87,55 @@ pub async fn run_hook(agent: &str, cfg: &Config) -> Result<i32, String> {
         .and_then(Value::as_str)
         .unwrap_or("default-hook-session")
         .to_string();
+
+    if reset {
+        let state_path = hook_state_path(&conversation_id);
+        if state_path.exists() {
+            let _ = std::fs::remove_file(&state_path);
+        }
+        let event = ReadEvent {
+            id: 0,
+            timestamp: Utc::now(),
+            session_id: format!("hook-{}", short_sha256(conversation_id.as_bytes())),
+            agent: agent.to_string(),
+            protocol: "hook".to_string(),
+            turn_index: 0,
+            call_id: "pre-compact".into(),
+            file_path: "(session compaction)".into(),
+            source_tool: "PreCompact".into(),
+            action: ReadAction::CompactionReset,
+            reason: "cleared hook baselines before context compaction".into(),
+            raw_bytes: 0,
+            sent_bytes: 0,
+            raw_tokens: 0,
+            sent_tokens: 0,
+            saved_tokens: 0,
+            lines_added: 0,
+            lines_removed: 0,
+            baseline_turn: None,
+            dry_run: false,
+            kv_preserved: true,
+            diff_preview: None,
+            raw_preview: None,
+        };
+        post_event_best_effort(cfg, &event).await;
+        emit_allow(agent);
+        return Ok(0);
+    }
+
+    if payload
+        .get("error")
+        .and_then(Value::as_str)
+        .is_some_and(|e| !e.trim().is_empty())
+    {
+        emit_allow(agent);
+        return Ok(0);
+    }
+
+    if Config::is_paused_flag() {
+        emit_allow(agent);
+        return Ok(0);
+    }
 
     let Some(HookReadRequest {
         file_path,
@@ -131,8 +174,12 @@ pub async fn run_hook(agent: &str, cfg: &Config) -> Result<i32, String> {
     let raw_tokens = estimate_tokens(&raw_content);
 
     let (action, reason, replacement_opt, added, removed, baseline_turn) = match decision {
-        DiffDecision::PassThrough { .. } => {
-            if !normalized.is_binary && normalized.line_count() >= cfg.min_lines {
+        DiffDecision::PassThrough { reason } => {
+            let is_ignored = matches!(
+                reason,
+                crate::engine::diff::PassThroughReason::IgnoredByGlob
+            );
+            if !is_ignored && !normalized.is_binary && normalized.line_count() >= cfg.min_lines {
                 state.files.insert(
                     state_key.clone(),
                     StoredBaseline {
@@ -153,8 +200,16 @@ pub async fn run_hook(agent: &str, cfg: &Config) -> Result<i32, String> {
                 );
             }
             (
-                ReadAction::Full,
-                "baseline snapshot".to_string(),
+                if is_ignored {
+                    ReadAction::Passthrough
+                } else {
+                    ReadAction::Full
+                },
+                if is_ignored {
+                    "ignored by ignore_globs".to_string()
+                } else {
+                    "baseline snapshot".to_string()
+                },
                 None,
                 0,
                 0,

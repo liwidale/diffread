@@ -469,6 +469,46 @@
       color: var(--muted);
     }
 
+    .metrics-right {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .range-tabs {
+      display: inline-flex;
+      align-items: center;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--r-pill);
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .range-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-family: var(--sans);
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 3px 9px;
+      border-radius: var(--r-pill);
+      cursor: pointer;
+      transition: background-color 120ms var(--ease), color 120ms var(--ease);
+    }
+
+    .range-btn:hover {
+      color: var(--ink);
+    }
+
+    .range-btn.active {
+      background: var(--surface-active);
+      color: var(--ink);
+    }
+
     .metric__sub.ok { color: var(--green); }
     .metric__sub.bad { color: var(--red); }
 
@@ -752,8 +792,16 @@
           </div>
         </div>
 
-        <div class="timeline-wrap">
-          <div class="timeline-track" id="timeline-track" aria-label="Prefix timeline"></div>
+        <div class="metrics-right">
+          <div class="range-tabs" id="range-tabs" role="tablist" aria-label="Metrics window">
+            <button class="range-btn active" data-range="session" type="button">Session</button>
+            <button class="range-btn" data-range="today" type="button">Today</button>
+            <button class="range-btn" data-range="last_7d" type="button">7d</button>
+            <button class="range-btn" data-range="all_time" type="button">All</button>
+          </div>
+          <div class="timeline-wrap">
+            <div class="timeline-track" id="timeline-track" aria-label="Prefix timeline"></div>
+          </div>
         </div>
       </section>
 
@@ -790,6 +838,7 @@
     let snapshot = null;
     let selectedEventId = null;
     let activeAgent = "all";
+    let activeRange = "session";
     let searchQuery = "";
     let inspectorTab = "sent";
     let connected = true;
@@ -869,21 +918,33 @@
       updateStatusUi();
       if (!snapshot) return;
 
-      document.getElementById("kpi-saved").textContent = fmtNum(snapshot.total_saved_tokens);
-      document.getElementById("kpi-saved-pct").textContent = `${snapshot.savings_percent.toFixed(1)}%`;
+      const hist = snapshot.history && snapshot.history[activeRange];
+      const useHist = activeRange !== "session" && hist;
+      const savedTok = useHist ? hist.saved_tokens : snapshot.total_saved_tokens;
+      const savedPct = useHist ? hist.savings_percent : snapshot.savings_percent;
+      const diffsCount = useHist ? hist.diffs : snapshot.diffs_served;
+      const stubsCount = useHist ? hist.stubs : snapshot.stubs_served;
+      const estUsd = useHist ? hist.est_usd_saved : snapshot.est_usd_saved;
+      const runway = useHist
+        ? (hist.sent_tokens > 0 && hist.raw_tokens > hist.sent_tokens ? hist.raw_tokens / hist.sent_tokens : 1.0)
+        : snapshot.runway_multiplier;
+
+      document.getElementById("kpi-saved").textContent = fmtNum(savedTok);
+      document.getElementById("kpi-saved-pct").textContent = `${savedPct.toFixed(1)}%`;
 
       document.getElementById("kpi-kv").textContent = `${snapshot.kv_cache_hit_percent.toFixed(1)}%`;
       const brkEl = document.getElementById("kpi-kv-breaks");
       brkEl.textContent = `${fmtNum(snapshot.kv_prefix_breaks)} breaks`;
       brkEl.className = "metric__sub " + (snapshot.kv_prefix_breaks === 0 ? "ok" : "bad");
 
-      document.getElementById("kpi-runway").textContent = `${snapshot.runway_multiplier.toFixed(2)}x`;
+      document.getElementById("kpi-runway").textContent = `${runway.toFixed(2)}x`;
       document.getElementById("kpi-ops").textContent =
-        `${fmtNum(snapshot.diffs_served)} diffs · ${fmtNum(snapshot.stubs_served)} stubs`;
+        `${fmtNum(diffsCount)} diffs · ${fmtNum(stubsCount)} stubs`;
 
-      document.getElementById("kpi-cost").textContent = `$${snapshot.est_usd_saved.toFixed(3)}`;
-      document.getElementById("kpi-sessions").textContent =
-        `${snapshot.sessions.length} ${snapshot.sessions.length === 1 ? "session" : "sessions"}`;
+      document.getElementById("kpi-cost").textContent = `$${estUsd.toFixed(3)}`;
+      document.getElementById("kpi-sessions").textContent = useHist
+        ? `${fmtNum(hist.reads)} reads`
+        : `${snapshot.sessions.length} ${snapshot.sessions.length === 1 ? "session" : "sessions"}`;
 
       const track = document.getElementById("timeline-track");
       track.innerHTML = "";
@@ -1107,6 +1168,16 @@
       searchQuery = e.target.value;
       render();
     };
+
+    document.querySelectorAll(".range-btn").forEach((btn) => {
+      btn.onclick = () => {
+        activeRange = btn.dataset.range || "session";
+        document.querySelectorAll(".range-btn").forEach((b) => {
+          b.classList.toggle("active", b === btn);
+        });
+        render();
+      };
+    });
 
     document.getElementById("reset-btn").onclick = async () => {
       await fetch("/_diffread/api/reset", { method: "POST" });

@@ -80,6 +80,26 @@ pub struct SessionSummary {
     pub last_active: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct HistoryBucket {
+    pub reads: u64,
+    pub deduped: u64,
+    pub diffs: u64,
+    pub stubs: u64,
+    pub raw_tokens: u64,
+    pub sent_tokens: u64,
+    pub saved_tokens: u64,
+    pub savings_percent: f64,
+    pub est_usd_saved: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct HistorySummary {
+    pub today: HistoryBucket,
+    pub last_7d: HistoryBucket,
+    pub all_time: HistoryBucket,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DashboardSnapshot {
     pub started_at: DateTime<Utc>,
@@ -102,6 +122,8 @@ pub struct DashboardSnapshot {
     pub api_cache_read_tokens: u64,
     pub api_cache_creation_tokens: u64,
     pub kv_cache_hit_percent: f64,
+    #[serde(default)]
+    pub history: HistorySummary,
     pub sessions: Vec<SessionSummary>,
     pub timeline: Vec<TurnSegment>,
     pub recent_events: Vec<ReadEvent>,

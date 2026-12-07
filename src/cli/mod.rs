@@ -87,8 +87,13 @@ pub enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Execute stdin/stdout hook mode for Cursor, Claude Code, Copilot, Factory Droid or Cline.
-    Hook { agent: String },
+    /// Execute stdin/stdout hook mode for supported coding agents.
+    Hook {
+        agent: String,
+        /// Clear cached hook baselines for the current session (used on PreCompact).
+        #[arg(long)]
+        reset: bool,
+    },
     /// Run a deterministic A/B benchmark proving token savings and zero KV-cache breaks.
     Bench {
         #[arg(long)]
@@ -187,7 +192,7 @@ pub async fn execute() -> i32 {
             run_service(cfg, action, bind, port).await
         }
         Some(Commands::Agents { json }) => run_agents_list(&cfg, json),
-        Some(Commands::Hook { agent }) => run_hook(&agent, &cfg).await,
+        Some(Commands::Hook { agent, reset }) => run_hook(&agent, reset, &cfg).await,
         Some(Commands::Bench { file, reads, json }) => run_bench(&cfg, file, reads, json),
         Some(Commands::Replay { trace, json }) => run_replay(&cfg, trace, json),
         Some(Commands::Stats { port, json }) => run_stats(&cfg, port, json).await,
@@ -237,7 +242,7 @@ async fn run_proxy(
         cfg.dry_run = true;
     }
 
-    let ledger = SessionLedger::new(cfg.clone());
+    let ledger = SessionLedger::new_persistent(cfg.clone());
     let state = ProxyState::new(cfg.clone(), ledger)?;
     let (listener, local) = bind_listener(&cfg.bind, cfg.port)
         .await
@@ -272,7 +277,7 @@ pub(crate) async fn run_wrapped(
     }
     cfg.port = port;
 
-    let ledger = SessionLedger::new(cfg.clone());
+    let ledger = SessionLedger::new_persistent(cfg.clone());
     let state = ProxyState::new(cfg.clone(), ledger.clone())?;
     let (listener, local) = bind_listener(&cfg.bind, cfg.port)
         .await
@@ -668,6 +673,17 @@ async fn run_stats(cfg: &Config, port: Option<u16>, as_json: bool) -> Result<i32
         snap.est_usd_saved,
         snap.sessions.len()
     );
+    if snap.history.all_time.reads > 0 {
+        println!(
+            "History: Today {} tok (${:.4}) · 7d {} tok (${:.4}) · All {} tok (${:.4})",
+            snap.history.today.saved_tokens,
+            snap.history.today.est_usd_saved,
+            snap.history.last_7d.saved_tokens,
+            snap.history.last_7d.est_usd_saved,
+            snap.history.all_time.saved_tokens,
+            snap.history.all_time.est_usd_saved,
+        );
+    }
     Ok(0)
 }
 
@@ -709,29 +725,34 @@ pub(crate) async fn run_doctor(cfg: &Config, fix: bool, as_json: bool) -> Result
 }
 
 pub(crate) async fn set_remote_pause(cfg: &Config, paused: bool) -> Result<String, String> {
+    Config::set_paused_flag(paused);
     let url = format!("{}/_diffread/api/pause", cfg.base_url());
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(2))
         .build()
         .map_err(|e| e.to_string())?;
-    let resp = client
+    let proxy_synced = match client
         .post(&url)
         .json(&serde_json::json!({ "paused": paused }))
         .send()
         .await
-        .map_err(|_| {
-            format!(
-                "no DiffRead proxy responding at {} — start it with `diffread service start`",
-                cfg.base_url()
-            )
-        })?;
-    if !resp.status().is_success() {
-        return Err(format!("proxy returned status {}", resp.status()));
-    }
+    {
+        Ok(resp) if resp.status().is_success() => true,
+        _ => false,
+    };
     if paused {
-        Ok("DiffRead paused (all file reads now pass through untouched).".into())
+        if proxy_synced {
+            Ok(
+                "DiffRead paused (proxy and hooks now pass all file reads through untouched)."
+                    .into(),
+            )
+        } else {
+            Ok("DiffRead paused for hooks (~/.diffread/paused set; proxy not running).".into())
+        }
+    } else if proxy_synced {
+        Ok("DiffRead resumed (deduplication active across proxy and hooks).".into())
     } else {
-        Ok("DiffRead resumed (deduplication active).".into())
+        Ok("DiffRead resumed for hooks (proxy not running).".into())
     }
 }
 

@@ -2,12 +2,17 @@ use crate::config::Config;
 use crate::engine::diff::{BaselineSnapshot, DiffDecision, PassThroughReason, evaluate_read};
 use crate::engine::normalize::{estimate_tokens, normalize_file_output};
 use crate::telemetry::{
-    ApiUsageSample, DashboardSnapshot, ReadAction, ReadEvent, SessionSummary, TurnSegment,
+    ApiUsageSample, DashboardSnapshot, HistoryBucket, HistorySummary, ReadAction, ReadEvent,
+    SessionSummary, TurnSegment,
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use dashmap::DashMap;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
@@ -112,27 +117,56 @@ pub struct TurnTransformOutcome {
     pub compaction_reset_count: usize,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct HistoryRecord {
+    timestamp: DateTime<Utc>,
+    action: ReadAction,
+    raw_tokens: u64,
+    sent_tokens: u64,
+    saved_tokens: u64,
+}
+
 pub struct SessionLedger {
     config: Config,
     started_at: DateTime<Utc>,
     paused: AtomicBool,
+    persist_dir: Option<PathBuf>,
     sessions: DashMap<String, SessionState>,
     events: Mutex<VecDeque<ReadEvent>>,
     timeline: Mutex<VecDeque<TurnSegment>>,
+    history: Mutex<Vec<HistoryRecord>>,
     next_event_id: AtomicU64,
     broadcaster: broadcast::Sender<ReadEvent>,
 }
 
 impl SessionLedger {
     pub fn new(config: Config) -> Arc<Self> {
+        Self::build(config, None)
+    }
+
+    pub fn new_persistent(config: Config) -> Arc<Self> {
+        Self::build(config, Some(Config::data_dir()))
+    }
+
+    fn build(config: Config, persist_dir: Option<PathBuf>) -> Arc<Self> {
         let (tx, _) = broadcast::channel(512);
+        let initial_paused = config.dry_run
+            || persist_dir
+                .as_ref()
+                .is_some_and(|dir| dir.join("paused").exists());
+        let initial_history = persist_dir
+            .as_ref()
+            .map(|dir| load_and_prune_history(&dir.join("history.jsonl")))
+            .unwrap_or_default();
         Arc::new(Self {
-            paused: AtomicBool::new(config.dry_run),
+            paused: AtomicBool::new(initial_paused),
             config,
             started_at: Utc::now(),
+            persist_dir,
             sessions: DashMap::new(),
             events: Mutex::new(VecDeque::with_capacity(1024)),
             timeline: Mutex::new(VecDeque::with_capacity(256)),
+            history: Mutex::new(initial_history),
             next_event_id: AtomicU64::new(1),
             broadcaster: tx,
         })
@@ -148,6 +182,15 @@ impl SessionLedger {
 
     pub fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Ordering::Relaxed);
+        if let Some(ref dir) = self.persist_dir {
+            let flag = dir.join("paused");
+            if paused {
+                let _ = std::fs::create_dir_all(dir);
+                let _ = std::fs::write(&flag, "1\n");
+            } else if flag.exists() {
+                let _ = std::fs::remove_file(&flag);
+            }
+        }
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<ReadEvent> {
@@ -353,6 +396,9 @@ impl SessionLedger {
                             ReadAction::CompactionReset,
                             "baseline dropped after compaction",
                         ),
+                        PassThroughReason::IgnoredByGlob => {
+                            (ReadAction::Passthrough, "ignored by ignore_globs")
+                        }
                     };
                     (act, reason_str.to_string(), None, 0, 0, None)
                 }
@@ -626,6 +672,8 @@ impl SessionLedger {
             .map(|t| t.iter().cloned().collect())
             .unwrap_or_default();
 
+        let history = self.compute_history_summary();
+
         DashboardSnapshot {
             started_at: self.started_at,
             dry_run: self.config.dry_run,
@@ -647,13 +695,56 @@ impl SessionLedger {
             api_cache_read_tokens,
             api_cache_creation_tokens,
             kv_cache_hit_percent,
+            history,
             sessions,
             timeline,
             recent_events,
         }
     }
 
+    fn compute_history_summary(&self) -> HistorySummary {
+        let now = Utc::now();
+        let today_start = now
+            .date_naive()
+            .and_hms_opt(0, 0, 0)
+            .map(|dt| DateTime::<Utc>::from_naive_utc_and_offset(dt, Utc))
+            .unwrap_or(now - Duration::hours(24));
+        let seven_days_ago = now - Duration::days(7);
+
+        let mut summary = HistorySummary::default();
+        if let Ok(guard) = self.history.lock() {
+            for rec in guard.iter() {
+                accumulate_bucket(&mut summary.all_time, rec);
+                if rec.timestamp >= seven_days_ago {
+                    accumulate_bucket(&mut summary.last_7d, rec);
+                }
+                if rec.timestamp >= today_start {
+                    accumulate_bucket(&mut summary.today, rec);
+                }
+            }
+        }
+        finalize_bucket(&mut summary.today);
+        finalize_bucket(&mut summary.last_7d);
+        finalize_bucket(&mut summary.all_time);
+        summary
+    }
+
     fn push_event(&self, event: ReadEvent) {
+        if !event.dry_run && event.action != ReadAction::CompactionReset {
+            let rec = HistoryRecord {
+                timestamp: event.timestamp,
+                action: event.action.clone(),
+                raw_tokens: event.raw_tokens as u64,
+                sent_tokens: event.sent_tokens as u64,
+                saved_tokens: event.saved_tokens as u64,
+            };
+            if let Ok(mut h) = self.history.lock() {
+                h.push(rec.clone());
+            }
+            if let Some(ref dir) = self.persist_dir {
+                append_history_record(&dir.join("history.jsonl"), &rec);
+            }
+        }
         let _ = self.broadcaster.send(event.clone());
         if let Ok(mut guard) = self.events.lock() {
             if guard.len() >= self.config.max_events {
@@ -702,6 +793,77 @@ fn truncate_preview(text: &str, max_bytes: usize) -> String {
     }
     let end = text.floor_char_boundary(max_bytes);
     format!("{}\n... (truncated)", &text[..end])
+}
+
+fn accumulate_bucket(bucket: &mut HistoryBucket, rec: &HistoryRecord) {
+    bucket.reads += 1;
+    bucket.raw_tokens += rec.raw_tokens;
+    bucket.sent_tokens += rec.sent_tokens;
+    bucket.saved_tokens += rec.saved_tokens;
+    match rec.action {
+        ReadAction::Stub => {
+            bucket.deduped += 1;
+            bucket.stubs += 1;
+        }
+        ReadAction::Diff => {
+            bucket.deduped += 1;
+            bucket.diffs += 1;
+        }
+        _ => {}
+    }
+}
+
+fn finalize_bucket(bucket: &mut HistoryBucket) {
+    bucket.savings_percent = if bucket.raw_tokens > 0 {
+        (bucket.saved_tokens as f64 / bucket.raw_tokens as f64) * 100.0
+    } else {
+        0.0
+    };
+    bucket.est_usd_saved = DashboardSnapshot::estimate_usd_saved(bucket.saved_tokens);
+}
+
+fn load_and_prune_history(path: &Path) -> Vec<HistoryRecord> {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let cutoff = Utc::now() - Duration::days(30);
+    let mut kept = Vec::new();
+    let mut dropped = false;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Ok(rec) = serde_json::from_str::<HistoryRecord>(trimmed) {
+            if rec.timestamp >= cutoff {
+                kept.push(rec);
+            } else {
+                dropped = true;
+            }
+        }
+    }
+    if dropped {
+        let mut rewritten = String::new();
+        for rec in &kept {
+            if let Ok(line) = serde_json::to_string(rec) {
+                rewritten.push_str(&line);
+                rewritten.push('\n');
+            }
+        }
+        let _ = std::fs::write(path, rewritten);
+    }
+    kept
+}
+
+fn append_history_record(path: &Path, rec: &HistoryRecord) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(line) = serde_json::to_string(rec)
+        && let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path)
+    {
+        let _ = writeln!(file, "{line}");
+    }
 }
 
 #[cfg(test)]

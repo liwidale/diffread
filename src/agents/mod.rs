@@ -426,12 +426,14 @@ pub fn install_agent_in_home(
             let obj = ensure_object(&mut root);
             let hooks = ensure_object(obj.entry("hooks").or_insert_with(|| json!({})));
             let cmd = format!("{exe} hook claude-code");
+            let reset_cmd = format!("{exe} hook claude-code --reset");
             upsert_hook_entry(hooks, "PreToolUse", Some("Read"), &cmd);
+            upsert_hook_entry(hooks, "PreCompact", None, &reset_cmd);
             write_json_with_backup(&path, &root)?;
             Ok(SetupResult {
                 agent_id: spec.id.into(),
                 summary:
-                    "installed PreToolUse Read hook in ~/.claude/settings.json (CLI + Desktop, OAuth + API)"
+                    "installed PreToolUse Read + PreCompact hooks in ~/.claude/settings.json (CLI + Desktop, OAuth + API)"
                         .into(),
                 path: Some(path),
             })
@@ -464,12 +466,14 @@ pub fn install_agent_in_home(
             let obj = ensure_object(&mut root);
             let hooks = ensure_object(obj.entry("hooks").or_insert_with(|| json!({})));
             let cmd = format!("{exe} hook codex");
+            let reset_cmd = format!("{exe} hook codex --reset");
             upsert_hook_entry(
                 hooks,
                 "PreToolUse",
                 Some("Bash|shell|read_file|view_file"),
                 &cmd,
             );
+            upsert_hook_entry(hooks, "PreCompact", None, &reset_cmd);
             write_json_with_backup(&hooks_path, &root)?;
 
             let toml_path = home.join(".codex").join("config.toml");
@@ -477,7 +481,7 @@ pub fn install_agent_in_home(
             Ok(SetupResult {
                 agent_id: spec.id.into(),
                 summary:
-                    "installed PreToolUse hook in ~/.codex/hooks.json (CLI + IDE + Desktop, OAuth + API)"
+                    "installed PreToolUse + PreCompact hooks in ~/.codex/hooks.json (CLI + IDE + Desktop, OAuth + API)"
                         .into(),
                 path: Some(hooks_path),
             })
@@ -504,12 +508,15 @@ pub fn install_agent_in_home(
             let obj = ensure_object(&mut root);
             let hooks = ensure_object(obj.entry("hooks").or_insert_with(|| json!({})));
             let cmd = format!("{exe} hook factory-droid");
+            let reset_cmd = format!("{exe} hook factory-droid --reset");
             upsert_hook_entry(hooks, "PreToolUse", Some("Read"), &cmd);
+            upsert_hook_entry(hooks, "PreCompact", None, &reset_cmd);
             write_json_with_backup(&path, &root)?;
             Ok(SetupResult {
                 agent_id: spec.id.into(),
-                summary: "installed PreToolUse Read hook in ~/.factory/settings.json (CLI + IDE)"
-                    .into(),
+                summary:
+                    "installed PreToolUse Read + PreCompact hooks in ~/.factory/settings.json (CLI + IDE)"
+                        .into(),
                 path: Some(path),
             })
         }

@@ -33,6 +33,7 @@ pub struct Config {
     pub loop_breaker_turns: usize,
     pub max_sessions: usize,
     pub max_events: usize,
+    pub ignore_globs: Vec<String>,
     pub upstreams: BTreeMap<String, String>,
 }
 
@@ -65,6 +66,7 @@ impl Default for Config {
             loop_breaker_turns: 2,
             max_sessions: 256,
             max_events: 1000,
+            ignore_globs: Vec::new(),
             upstreams,
         }
     }
@@ -79,6 +81,49 @@ impl Config {
 
     pub fn config_path() -> PathBuf {
         Self::data_dir().join("config.toml")
+    }
+
+    pub fn pause_flag_path() -> PathBuf {
+        Self::data_dir().join("paused")
+    }
+
+    pub fn history_path() -> PathBuf {
+        Self::data_dir().join("history.jsonl")
+    }
+
+    pub fn is_paused_flag() -> bool {
+        Self::pause_flag_path().exists()
+    }
+
+    pub fn set_paused_flag(paused: bool) {
+        let path = Self::pause_flag_path();
+        if paused {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(&path, "1\n");
+        } else if path.exists() {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+
+    pub fn is_ignored_path(&self, path: &str) -> bool {
+        if self.ignore_globs.is_empty() {
+            return false;
+        }
+        let norm = path.replace('\\', "/");
+        let file_name = norm.rsplit('/').next().unwrap_or(&norm);
+        self.ignore_globs.iter().any(|pattern| {
+            let pat = pattern.trim().replace('\\', "/");
+            if pat.is_empty() {
+                return false;
+            }
+            if pat.contains('/') {
+                glob_match(&pat, &norm)
+            } else {
+                glob_match(&pat, file_name) || glob_match(&pat, &norm)
+            }
+        })
     }
 
     pub fn onboarded_marker_path() -> PathBuf {
@@ -166,6 +211,7 @@ impl Config {
         self.loop_breaker_turns = other.loop_breaker_turns;
         self.max_sessions = other.max_sessions;
         self.max_events = other.max_events;
+        self.ignore_globs = other.ignore_globs;
         for (k, v) in other.upstreams {
             self.upstreams.insert(k, v);
         }
@@ -254,6 +300,18 @@ impl Config {
             self.context_lines,
             self.loop_breaker_turns,
         );
+        if !self.ignore_globs.is_empty() {
+            let formatted: Vec<String> = self
+                .ignore_globs
+                .iter()
+                .map(|g| format!("\"{}\"", g.replace('"', "\\\"")))
+                .collect();
+            let marker = "\n[upstreams]\n";
+            if let Some(idx) = out.find(marker) {
+                let line = format!("ignore_globs = [{}]\n", formatted.join(", "));
+                out.insert_str(idx, &line);
+            }
+        }
         for (k, v) in &self.upstreams {
             out.push_str(&format!("{k} = \"{v}\"\n"));
         }
@@ -306,6 +364,12 @@ fn parse_toml_config(raw: &str) -> Result<Config, String> {
     {
         cfg.loop_breaker_turns = n;
     }
+    if let Some(arr) = doc.get("ignore_globs").and_then(|i| i.as_array()) {
+        cfg.ignore_globs = arr
+            .iter()
+            .filter_map(|v| v.as_str().map(String::from))
+            .collect();
+    }
     if let Some(table) = doc.get("upstreams").and_then(|i| i.as_table()) {
         for (k, v) in table.iter() {
             if let Some(url) = v.as_str() {
@@ -315,4 +379,66 @@ fn parse_toml_config(raw: &str) -> Result<Config, String> {
         }
     }
     Ok(cfg)
+}
+
+pub fn glob_match(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (m, n) = (p.len(), t.len());
+    let mut dp = vec![vec![false; n + 1]; m + 1];
+    dp[0][0] = true;
+    for i in 1..=m {
+        if p[i - 1] == '*' {
+            dp[i][0] = dp[i - 1][0];
+        }
+    }
+    for i in 1..=m {
+        let is_double_star = p[i - 1] == '*' && i >= 2 && p[i - 2] == '*';
+        for j in 1..=n {
+            if p[i - 1] == '*' {
+                if is_double_star {
+                    dp[i][j] = dp[i - 1][j] || dp[i][j - 1];
+                } else if t[j - 1] == '/' {
+                    dp[i][j] = dp[i - 1][j];
+                } else {
+                    dp[i][j] = dp[i - 1][j] || dp[i][j - 1];
+                }
+            } else if p[i - 1] == '?' || p[i - 1].eq_ignore_ascii_case(&t[j - 1]) {
+                dp[i][j] = dp[i - 1][j - 1];
+            }
+        }
+    }
+    dp[m][n]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ignore_globs_matches_filenames_and_double_star_paths() {
+        let cfg = Config {
+            ignore_globs: vec![
+                "AGENTS.md".into(),
+                "*.lock".into(),
+                "**/generated/**".into(),
+            ],
+            ..Config::default()
+        };
+        assert!(cfg.is_ignored_path("C:\\repo\\AGENTS.md"));
+        assert!(cfg.is_ignored_path("/repo/Cargo.lock"));
+        assert!(cfg.is_ignored_path("/repo/src/generated/types.ts"));
+        assert!(!cfg.is_ignored_path("/repo/src/main.rs"));
+    }
+
+    #[test]
+    fn parse_toml_config_reads_ignore_globs() {
+        let raw = r#"
+bind = "127.0.0.1"
+port = 4789
+ignore_globs = ["AGENTS.md", "*.lock"]
+"#;
+        let cfg = parse_toml_config(raw).expect("parse toml");
+        assert_eq!(cfg.ignore_globs, vec!["AGENTS.md", "*.lock"]);
+    }
 }

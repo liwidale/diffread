@@ -28,6 +28,7 @@ pub enum PassThroughReason {
     LoopBreaker,
     DiffRatioExceeded,
     CompactionReset,
+    IgnoredByGlob,
 }
 
 #[derive(Debug, Clone)]
@@ -57,6 +58,12 @@ pub fn evaluate_read(
     compaction_reset: bool,
     cfg: &Config,
 ) -> DiffDecision {
+    if cfg.is_ignored_path(path) {
+        return DiffDecision::PassThrough {
+            reason: PassThroughReason::IgnoredByGlob,
+        };
+    }
+
     if current.is_binary {
         return DiffDecision::PassThrough {
             reason: PassThroughReason::BinaryOrMedia,

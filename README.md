@@ -314,6 +314,7 @@ min_bytes = 1024
 max_diff_ratio = 0.38
 context_lines = 3
 loop_breaker_turns = 2
+ignore_globs = ["AGENTS.md", "CLAUDE.md"]
 
 [upstreams]
 anthropic = "https://api.anthropic.com"

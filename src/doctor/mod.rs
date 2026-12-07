@@ -3,6 +3,10 @@ use crate::config::Config;
 use crate::service;
 use crate::telemetry::DashboardSnapshot;
 use serde::Serialize;
+use serde_json::Value;
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -105,12 +109,45 @@ pub async fn run_diagnostics(cfg: &Config) -> DoctorReport {
     } else {
         for spec in &installed_agents {
             if is_agent_configured(spec) {
-                checks.push(DoctorCheck {
-                    name: format!("Agent: {}", spec.display_name),
-                    level: CheckLevel::Ok,
-                    detail: format!("configured ({})", spec.mode.label()),
-                    fix_hint: None,
-                });
+                if spec.hook_supported {
+                    match probe_installed_hook(spec.id) {
+                        HookProbeResult::Ok => {
+                            checks.push(DoctorCheck {
+                                name: format!("Agent: {}", spec.display_name),
+                                level: CheckLevel::Ok,
+                                detail: format!(
+                                    "configured ({}) · hook probe ok",
+                                    spec.mode.label()
+                                ),
+                                fix_hint: None,
+                            });
+                        }
+                        HookProbeResult::Skipped => {
+                            checks.push(DoctorCheck {
+                                name: format!("Agent: {}", spec.display_name),
+                                level: CheckLevel::Ok,
+                                detail: format!("configured ({})", spec.mode.label()),
+                                fix_hint: None,
+                            });
+                        }
+                        HookProbeResult::Failed(reason) => {
+                            unconfigured_agent_ids.push(spec.id.to_string());
+                            checks.push(DoctorCheck {
+                                name: format!("Agent: {}", spec.display_name),
+                                level: CheckLevel::Warn,
+                                detail: format!("configured, but hook probe failed: {reason}"),
+                                fix_hint: Some(format!("Repair with `diffread setup {}`", spec.id)),
+                            });
+                        }
+                    }
+                } else {
+                    checks.push(DoctorCheck {
+                        name: format!("Agent: {}", spec.display_name),
+                        level: CheckLevel::Ok,
+                        detail: format!("configured ({})", spec.mode.label()),
+                        fix_hint: None,
+                    });
+                }
             } else {
                 unconfigured_agent_ids.push(spec.id.to_string());
                 checks.push(DoctorCheck {
@@ -193,4 +230,151 @@ async fn check_upstream_tls() -> bool {
         .await
         .is_ok()
         || client.head("https://api.openai.com").send().await.is_ok()
+}
+
+enum HookProbeResult {
+    Ok,
+    Skipped,
+    Failed(String),
+}
+
+fn probe_installed_hook(agent_id: &str) -> HookProbeResult {
+    let Some(home) = dirs::home_dir() else {
+        return HookProbeResult::Skipped;
+    };
+    let Some(cmd) = extract_configured_hook_command(agent_id, &home) else {
+        return HookProbeResult::Skipped;
+    };
+
+    let probe_input = r#"{"conversationId":"doctor-probe","toolName":"noop","toolCall":{"id":"probe","name":"noop","args":{}}}"#;
+
+    let child = if cfg!(windows) {
+        Command::new("cmd")
+            .args(["/C", &cmd])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+    } else {
+        Command::new("sh")
+            .args(["-c", &cmd])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+    };
+
+    let mut child = match child {
+        Ok(c) => c,
+        Err(e) => return HookProbeResult::Failed(format!("could not launch hook command ({e})")),
+    };
+
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(probe_input.as_bytes());
+    }
+
+    match child.wait_with_output() {
+        Ok(out) if out.status.success() => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            if stdout.trim().is_empty() || serde_json::from_str::<Value>(stdout.trim()).is_ok() {
+                HookProbeResult::Ok
+            } else {
+                HookProbeResult::Failed("hook stdout is not valid JSON".into())
+            }
+        }
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr);
+            HookProbeResult::Failed(format!(
+                "exit status {} ({})",
+                out.status,
+                err.trim().chars().take(100).collect::<String>()
+            ))
+        }
+        Err(e) => HookProbeResult::Failed(format!("failed waiting on hook ({e})")),
+    }
+}
+
+fn extract_configured_hook_command(agent_id: &str, home: &Path) -> Option<String> {
+    match agent_id {
+        "antigravity" => {
+            let v = read_json(&home.join(".gemini").join("config").join("hooks.json"))?;
+            v.get("diffread")?
+                .get("PostToolUse")?
+                .get(0)?
+                .get("hooks")?
+                .get(0)?
+                .get("command")?
+                .as_str()
+                .map(String::from)
+        }
+        "claude-code" => find_diffread_command_in_hooks(
+            &read_json(&home.join(".claude").join("settings.json"))?,
+            "PreToolUse",
+        ),
+        "codex" => find_diffread_command_in_hooks(
+            &read_json(&home.join(".codex").join("hooks.json"))?,
+            "PreToolUse",
+        ),
+        "factory-droid" => find_diffread_command_in_hooks(
+            &read_json(&home.join(".factory").join("settings.json"))?,
+            "PreToolUse",
+        ),
+        "grok-build" => find_diffread_command_in_hooks(
+            &read_json(&home.join(".grok").join("hooks").join("diffread.json"))?,
+            "PreToolUse",
+        ),
+        "cursor" => {
+            let v = read_json(&home.join(".cursor").join("hooks.json"))?;
+            v.get("hooks")?
+                .get("beforeReadFile")?
+                .as_array()?
+                .iter()
+                .filter_map(|item| item.get("command").and_then(Value::as_str))
+                .find(|s| s.contains("diffread"))
+                .map(String::from)
+        }
+        "github-copilot" => {
+            let v = read_json(&home.join(".copilot").join("hooks").join("diffread.json"))?;
+            let entry = v.get("hooks")?.get("preToolUse")?.get(0)?;
+            let key = if cfg!(windows) { "powershell" } else { "bash" };
+            entry.get(key)?.as_str().map(String::from)
+        }
+        "cline" => {
+            let dir = home.join("Documents").join("Cline").join("Hooks");
+            if cfg!(windows) {
+                let p = dir.join("PreToolUse.ps1");
+                p.exists().then(|| {
+                    format!(
+                        "powershell -NoProfile -ExecutionPolicy Bypass -File \"{}\"",
+                        p.display()
+                    )
+                })
+            } else {
+                let p = dir.join("PreToolUse");
+                p.exists().then(|| format!("\"{}\"", p.display()))
+            }
+        }
+        _ => None,
+    }
+}
+
+fn read_json(path: &Path) -> Option<Value> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn find_diffread_command_in_hooks(root: &Value, event: &str) -> Option<String> {
+    let arr = root.get("hooks")?.get(event)?.as_array()?;
+    for entry in arr {
+        if let Some(sub) = entry.get("hooks").and_then(Value::as_array) {
+            for h in sub {
+                if let Some(cmd) = h.get("command").and_then(Value::as_str)
+                    && cmd.contains("diffread")
+                {
+                    return Some(cmd.to_string());
+                }
+            }
+        }
+    }
+    None
 }
