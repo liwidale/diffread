@@ -5,6 +5,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/liwidale/diffread/releases/latest"><img src="https://shieldcn.dev/github/release/liwidale/diffread.svg?color=a87855&labelTextColor=000000&valueColor=000000&logoColor=000000" alt="Release"></a>
   <a href="https://github.com/liwidale/diffread/actions/workflows/ci.yml"><img src="https://shieldcn.dev/github/ci/liwidale/diffread.svg?color=0a0a0a&labelTextColor=8f8f8f&valueColor=ffffff&logoColor=a87855" alt="CI"></a>
   <img src="https://shieldcn.dev/badge/stack-Rust-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff&logoColor=a87855" alt="Rust">
   <img src="https://shieldcn.dev/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff&logoColor=a87855" alt="Platform">
