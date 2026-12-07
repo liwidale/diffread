@@ -742,7 +742,16 @@ async fn handle_update_or_uninstall(
                         .interact()
                         .unwrap_or(false);
                     if apply {
+                        let was_running = service::status(cfg).await.running;
                         update::run_self_update()?;
+                        if was_running {
+                            let _ = service::stop_only();
+                            let _ = service::start_only(cfg).await;
+                        }
+                        println!(
+                            "\nUpdated to {latest}. Run diffread again to use the new version."
+                        );
+                        return Ok(true);
                     }
                 }
                 Err(e) => eprintln!("error: {e}"),

@@ -99,11 +99,31 @@ try {
     Expand-Archive -Path $zipPath -DestinationPath $tmpDir -Force
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
     $destExe = Join-Path $InstallDir "diffread.exe"
-    Get-Process -Name "diffread" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    $oldExe = "$destExe.old"
+    if (Test-Path $oldExe) {
+        Remove-Item -Path $oldExe -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path $destExe) {
+        try {
+            Move-Item -Path $destExe -Destination $oldExe -Force
+        } catch {
+            Get-Process -Name "diffread" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 200
+            Remove-Item -Path $destExe -Force -ErrorAction SilentlyContinue
+        }
+    }
     Copy-Item -Path (Join-Path $tmpDir "diffread.exe") -Destination $destExe -Force
+    if (Test-Path $oldExe) {
+        Remove-Item -Path $oldExe -Force -ErrorAction SilentlyContinue
+    }
 
     Add-ToUserPath $InstallDir
     Write-Host "Installed diffread $version to $destExe"
+
+    $resolved = Get-Command diffread -ErrorAction SilentlyContinue
+    if ($resolved -and $resolved.Source -and -not $resolved.Source.Equals($destExe, [System.StringComparison]::OrdinalIgnoreCase)) {
+        Write-Warning "Another diffread binary exists earlier in PATH: $($resolved.Source). Remove it so $destExe is used."
+    }
 
     try {
         $verOut = & $destExe --version 2>&1

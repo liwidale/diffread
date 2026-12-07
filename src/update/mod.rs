@@ -54,16 +54,24 @@ pub async fn check_latest_release() -> Result<UpdateCheck, String> {
 }
 
 pub fn run_self_update() -> Result<(), String> {
+    let install_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+
     #[cfg(target_os = "windows")]
     {
-        let status = Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-Command",
-                "irm https://raw.githubusercontent.com/liwidale/diffread/main/install.ps1 | iex",
-            ])
+        let mut cmd = Command::new("powershell");
+        cmd.args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            "irm https://raw.githubusercontent.com/liwidale/diffread/main/install.ps1 | iex",
+        ]);
+        if let Some(dir) = install_dir {
+            cmd.env("DIFFREAD_INSTALL_DIR", dir);
+        }
+        let status = cmd
             .status()
             .map_err(|e| format!("failed to run PowerShell updater: {e}"))?;
         if !status.success() {
@@ -74,11 +82,15 @@ pub fn run_self_update() -> Result<(), String> {
 
     #[cfg(not(target_os = "windows"))]
     {
-        let status = Command::new("bash")
-            .args([
-                "-c",
-                "curl -fsSL https://raw.githubusercontent.com/liwidale/diffread/main/install.sh | bash",
-            ])
+        let mut cmd = Command::new("bash");
+        cmd.args([
+            "-c",
+            "curl -fsSL https://raw.githubusercontent.com/liwidale/diffread/main/install.sh | bash",
+        ]);
+        if let Some(dir) = install_dir {
+            cmd.env("DIFFREAD_INSTALL_DIR", dir);
+        }
+        let status = cmd
             .status()
             .map_err(|e| format!("failed to run bash updater: {e}"))?;
         if !status.success() {
