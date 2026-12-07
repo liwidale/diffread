@@ -15,6 +15,8 @@ use std::process::Command;
 use std::time::Duration;
 
 const REPO_URL: &str = "https://github.com/liwidale/diffread";
+// Closest xterm-256 palette index (#afffff) to the #9df0f5 brand accent.
+const ACCENT_COLOR_256: u8 = 159;
 
 const ASCII_LOGO: &[&str] = &[
     "  ▄▄▄▄▄▄       ▄▄  ▄▄ ▄▄▄▄▄▄                     ",
@@ -31,21 +33,33 @@ pub(crate) fn diffread_theme() -> ColorfulTheme {
     ColorfulTheme {
         defaults_style: Style::new().for_stderr().dim(),
         prompt_style: Style::new().for_stderr().white(),
-        prompt_prefix: style(">".to_string()).for_stderr().dim(),
+        prompt_prefix: style(">".to_string())
+            .for_stderr()
+            .color256(ACCENT_COLOR_256),
         prompt_suffix: style("·".to_string()).for_stderr().dim(),
-        success_prefix: style("·".to_string()).for_stderr().dim(),
+        success_prefix: style("·".to_string())
+            .for_stderr()
+            .color256(ACCENT_COLOR_256),
         success_suffix: style("·".to_string()).for_stderr().dim(),
         error_prefix: style("x".to_string()).for_stderr().red(),
         error_style: Style::new().for_stderr().red(),
         hint_style: Style::new().for_stderr().dim(),
-        values_style: Style::new().for_stderr().white(),
-        active_item_style: Style::new().for_stderr().white().bold(),
+        values_style: Style::new().for_stderr().color256(ACCENT_COLOR_256),
+        active_item_style: Style::new().for_stderr().color256(ACCENT_COLOR_256).bold(),
         inactive_item_style: Style::new().for_stderr().dim(),
-        active_item_prefix: style(">".to_string()).for_stderr().white().bold(),
+        active_item_prefix: style(">".to_string())
+            .for_stderr()
+            .color256(ACCENT_COLOR_256)
+            .bold(),
         inactive_item_prefix: style(" ".to_string()).for_stderr(),
-        checked_item_prefix: style("[x]".to_string()).for_stderr().green(),
+        checked_item_prefix: style("[x]".to_string())
+            .for_stderr()
+            .color256(ACCENT_COLOR_256),
         unchecked_item_prefix: style("[ ]".to_string()).for_stderr().dim(),
-        picked_item_prefix: style(">".to_string()).for_stderr().white(),
+        picked_item_prefix: style(">".to_string())
+            .for_stderr()
+            .color256(ACCENT_COLOR_256)
+            .bold(),
         unpicked_item_prefix: style(" ".to_string()).for_stderr(),
     }
 }
@@ -59,7 +73,7 @@ fn print_ascii_banner() {
         println!(
             "{}{}",
             style(left).white().bold(),
-            style(right).cyan().bright()
+            style(right).color256(ACCENT_COLOR_256)
         );
     }
     println!(
