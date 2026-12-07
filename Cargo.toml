@@ -1,6 +1,6 @@
 [package]
 name = "diffread"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 authors = ["Liwidale"]
 description = "KV-cache-safe diff deduplicator for local file reads across coding agents."
