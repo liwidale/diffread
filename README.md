@@ -143,6 +143,100 @@ List all 16 supported agents, transport modes and detection status:
 diffread agents
 ```
 
+<table>
+  <tr>
+    <td align="center" width="150">
+      <img src=".github/assets/agents/claude-code.png" width="48" height="48" alt="Claude Code"><br>
+      <b>Claude Code</b><br>
+      <img src="https://shieldcn.dev/badge/support-CLI%20%2B%20IDE%20%2B%20Desktop-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff" alt="CLI + IDE + Desktop">
+    </td>
+    <td align="center" width="150">
+      <img src=".github/assets/agents/opencode.png" width="48" height="48" alt="OpenCode"><br>
+      <b>OpenCode</b><br>
+      <img src="https://shieldcn.dev/badge/support-CLI%20%2B%20Desktop-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff" alt="CLI + Desktop">
+    </td>
+    <td align="center" width="150">
+      <img src=".github/assets/agents/codex.png" width="48" height="48" alt="Codex"><br>
+      <b>Codex</b><br>
+      <img src="https://shieldcn.dev/badge/support-CLI%20%2B%20IDE%20%2B%20Desktop-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff" alt="CLI + IDE + Desktop">
+    </td>
+    <td align="center" width="150">
+      <img src=".github/assets/agents/antigravity.png" width="48" height="48" alt="Antigravity"><br>
+      <b>Antigravity</b><br>
+      <img src="https://shieldcn.dev/badge/support-CLI%20%2B%20IDE-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff" alt="CLI + IDE">
+    </td>
+    <td align="center" width="150">
+      <img src=".github/assets/agents/github-copilot.png" width="48" height="48" alt="GitHub Copilot"><br>
+      <b>GitHub Copilot</b><br>
+      <img src="https://shieldcn.dev/badge/support-CLI%20%2B%20IDE-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff" alt="CLI + IDE">
+    </td>
+    <td align="center" width="150">
+      <img src=".github/assets/agents/factory-droid.png" width="48" height="48" alt="Factory Droid"><br>
+      <b>Factory Droid</b><br>
+      <img src="https://shieldcn.dev/badge/support-CLI%20%2B%20IDE-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff" alt="CLI + IDE">
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="150">
+      <img src=".github/assets/agents/pi.jpg" width="48" height="48" alt="Pi"><br>
+      <b>Pi</b><br>
+      <img src="https://shieldcn.dev/badge/support-CLI-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff" alt="CLI">
+    </td>
+    <td align="center" width="150">
+      <img src=".github/assets/agents/oh-my-pi.png" width="48" height="48" alt="Oh My Pi"><br>
+      <b>Oh My Pi</b><br>
+      <img src="https://shieldcn.dev/badge/support-CLI-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff" alt="CLI">
+    </td>
+    <td align="center" width="150">
+      <img src=".github/assets/agents/cline.png" width="48" height="48" alt="Cline"><br>
+      <b>Cline</b><br>
+      <img src="https://shieldcn.dev/badge/support-CLI%20%2B%20IDE-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff" alt="CLI + IDE">
+    </td>
+    <td align="center" width="150">
+      <img src=".github/assets/agents/cursor.png" width="48" height="48" alt="Cursor"><br>
+      <b>Cursor</b><br>
+      <img src="https://shieldcn.dev/badge/support-CLI%20%2B%20IDE-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff" alt="CLI + IDE">
+    </td>
+    <td align="center" width="150">
+      <img src=".github/assets/agents/grok-build.png" width="48" height="48" alt="Grok Build"><br>
+      <b>Grok Build</b><br>
+      <img src="https://shieldcn.dev/badge/support-CLI-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff" alt="CLI">
+    </td>
+    <td align="center" width="150">
+      <img src=".github/assets/agents/kilo-code.png" width="48" height="48" alt="Kilo Code"><br>
+      <b>Kilo Code</b><br>
+      <img src="https://shieldcn.dev/badge/support-CLI%20%2B%20IDE-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff" alt="CLI + IDE">
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="150">
+      <img src=".github/assets/agents/amp.png" width="48" height="48" alt="Amp"><br>
+      <b>Amp</b><br>
+      <img src="https://shieldcn.dev/badge/support-CLI-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff" alt="CLI">
+    </td>
+    <td align="center" width="150">
+      <img src=".github/assets/agents/kimi-code.jpg" width="48" height="48" alt="Kimi Code"><br>
+      <b>Kimi Code</b><br>
+      <img src="https://shieldcn.dev/badge/support-CLI-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff" alt="CLI">
+    </td>
+    <td align="center" width="150">
+      <img src=".github/assets/agents/zcode.png" width="48" height="48" alt="ZCode"><br>
+      <b>ZCode</b><br>
+      <img src="https://shieldcn.dev/badge/support-CLI%20%2B%20Desktop-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff" alt="CLI + Desktop">
+    </td>
+    <td align="center" width="150">
+      <img src=".github/assets/agents/deepseek.png" width="48" height="48" alt="DeepSeek"><br>
+      <b>DeepSeek</b><br>
+      <img src="https://shieldcn.dev/badge/support-CLI-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff" alt="CLI">
+    </td>
+    <td></td>
+    <td></td>
+  </tr>
+</table>
+
+<details>
+<summary>Proxy routes and hook targets</summary>
+
 | Agent | Surfaces | Mode | Primary route |
 | --- | --- | --- | --- |
 | `claude-code` | CLI + IDE + Desktop | Proxy + hook | `ANTHROPIC_BASE_URL=http://127.0.0.1:4789/anthropic` |
@@ -161,6 +255,8 @@ diffread agents
 | `kimi-code` | CLI | Proxy | `KIMI_BASE_URL=http://127.0.0.1:4789/moonshot/v1` |
 | `zcode` | CLI + Desktop | Proxy | `ZAI_BASE_URL=http://127.0.0.1:4789/zai/v4` |
 | `deepseek` | CLI | Proxy | `DEEPSEEK_BASE_URL=http://127.0.0.1:4789/deepseek/v1` |
+
+</details>
 
 ### Benchmark and trace replay
 
