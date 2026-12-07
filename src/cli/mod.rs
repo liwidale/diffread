@@ -746,15 +746,14 @@ pub(crate) async fn set_remote_pause(cfg: &Config, paused: bool) -> Result<Strin
         .timeout(Duration::from_secs(2))
         .build()
         .map_err(|e| e.to_string())?;
-    let proxy_synced = match client
-        .post(&url)
-        .json(&serde_json::json!({ "paused": paused }))
-        .send()
-        .await
-    {
-        Ok(resp) if resp.status().is_success() => true,
-        _ => false,
-    };
+    let proxy_synced = matches!(
+        client
+            .post(&url)
+            .json(&serde_json::json!({ "paused": paused }))
+            .send()
+            .await,
+        Ok(resp) if resp.status().is_success()
+    );
     if paused {
         if proxy_synced {
             Ok(
