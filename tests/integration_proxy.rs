@@ -249,7 +249,20 @@ async fn end_to_end_anthropic_kv_prefix_and_compaction() {
         .await
         .unwrap();
     assert_eq!(ui.status(), 200);
-    assert!(ui.text().await.unwrap().contains("DiffRead Inspector"));
+    assert!(
+        ui.text()
+            .await
+            .unwrap()
+            .contains("DiffRead — Live Inspector")
+    );
+
+    let icon = client
+        .get(format!("{proxy_url}/_diffread/icons/claude-code"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(icon.status(), 200);
+    assert_eq!(icon.headers().get("content-type").unwrap(), "image/png");
 }
 
 #[tokio::test]

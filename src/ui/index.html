@@ -2,40 +2,63 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DiffRead Inspector</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>DiffRead — Live Inspector</title>
+  <meta name="description" content="KV-cache-safe diff deduplicator live telemetry and unified diff inspector.">
+  <meta name="theme-color" content="#070708">
   <style>
     :root {
-      --bg: #0b0d10;
-      --surface: #12161c;
-      --surface-alt: #161b22;
-      --border: #1f252e;
-      --border-strong: #2d3644;
-      --text: #e5e7eb;
-      --muted: #8b949e;
-      --green: #22c55e;
-      --green-dim: rgba(34, 197, 94, 0.14);
-      --amber: #f59e0b;
-      --amber-dim: rgba(245, 158, 11, 0.14);
-      --red: #ef4444;
-      --red-dim: rgba(239, 68, 68, 0.14);
-      --blue: #60a5fa;
-      --blue-dim: rgba(96, 165, 250, 0.14);
-      --mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color-scheme: dark;
+      --bg: #070708;
+      --card: #121214;
+      --surface: #191a1e;
+      --surface-hover: #202227;
+      --line: rgba(255, 255, 255, 0.085);
+      --line-strong: rgba(255, 255, 255, 0.16);
+      --specular: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+      --ink: #f4f4f6;
+      --ink-soft: rgba(244, 244, 246, 0.82);
+      --muted: #8a8f98;
+      --accent: #d48954;
+      --accent-ink: #0a0908;
+      --accent-soft: rgba(212, 137, 84, 0.14);
+      --accent-line: rgba(212, 137, 84, 0.36);
+      --ok: #34d399;
+      --ok-soft: rgba(52, 211, 153, 0.12);
+      --bad: #f87171;
+      --bad-soft: rgba(248, 113, 113, 0.12);
+      --stub: #60a5fa;
+      --stub-soft: rgba(96, 165, 250, 0.13);
+      --r-lg: 12px;
+      --r-md: 8px;
+      --r-sm: 6px;
+      --s-1: 4px;
+      --s-2: 8px;
+      --s-3: 12px;
+      --s-4: 16px;
+      --s-5: 24px;
+      --s-6: 32px;
+      --nav-h: 64px;
+      --wrap: 1360px;
+      --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+      --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      --mono: "JetBrains Mono", "SF Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     }
 
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
 
     body {
       background: var(--bg);
-      color: var(--text);
+      color: var(--ink);
       font-family: var(--sans);
-      font-size: 13px;
-      line-height: 1.45;
+      font-size: 14px;
+      line-height: 1.5;
       min-height: 100vh;
-      display: flex;
-      flex-direction: column;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+      overflow-x: hidden;
     }
 
     .mono {
@@ -43,501 +66,1084 @@
       font-variant-numeric: tabular-nums;
     }
 
-    header {
-      height: 54px;
-      padding: 0 20px;
-      border-bottom: 1px solid var(--border);
+    .skip-link {
+      position: fixed;
+      top: -100px;
+      left: 16px;
+      z-index: 100;
+      padding: 10px 16px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 500;
+      border-radius: var(--r-sm);
+      text-decoration: none;
+    }
+
+    .skip-link:focus {
+      top: 12px;
+      outline: 2px solid var(--ink);
+      outline-offset: 2px;
+    }
+
+    .wrap {
+      width: 100%;
+      max-width: var(--wrap);
+      margin: 0 auto;
+      padding-left: var(--s-5);
+      padding-right: var(--s-5);
+    }
+
+    /* Fixed top bar — opaque ground, 1px hairline, equal edges */
+    header.topbar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: var(--nav-h);
+      background: var(--bg);
+      border-bottom: 1px solid var(--line);
+      z-index: 20;
+      display: flex;
+      align-items: center;
+    }
+
+    .topbar__inner {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      background: var(--surface);
-      gap: 12px;
+      gap: var(--s-4);
     }
 
     .brand {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: var(--s-3);
+      min-width: 0;
     }
 
-    .brand-mark {
-      width: 24px;
-      height: 24px;
-      border: 1px solid var(--border-strong);
-      border-radius: 5px;
+    .brand__mark {
+      width: 28px;
+      height: 28px;
+      border-radius: var(--r-sm);
+      background: var(--card);
+      border: 1px solid var(--line-strong);
+      box-shadow: var(--specular);
       display: grid;
       place-items: center;
-      font-family: var(--mono);
-      font-size: 11px;
-      color: var(--amber);
-      background: var(--bg);
+      flex-shrink: 0;
     }
 
-    .brand h1 {
-      font-size: 14px;
+    .brand__name {
+      font-size: 16px;
       font-weight: 600;
-      letter-spacing: -0.01em;
+      letter-spacing: -0.02em;
+      color: var(--ink);
     }
 
-    .status-pill {
+    .brand__divider {
+      width: 1px;
+      height: 16px;
+      background: var(--line-strong);
+    }
+
+    .status-chip {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      padding: 3px 9px;
-      border-radius: 999px;
-      border: 1px solid var(--border-strong);
-      font-size: 11px;
-      color: var(--muted);
-      background: var(--bg);
+      gap: 8px;
+      padding: 4px 10px;
+      border-radius: var(--r-sm);
+      background: var(--card);
+      border: 1px solid var(--line);
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink-soft);
     }
 
-    .dot {
+    .status-dot {
+      position: relative;
       width: 7px;
       height: 7px;
       border-radius: 50%;
-      background: var(--green);
+      background: var(--ok);
+      flex-shrink: 0;
     }
 
-    .dot.paused { background: var(--amber); }
-    .dot.offline { background: var(--red); }
+    .status-dot::after {
+      content: "";
+      position: absolute;
+      inset: -3px;
+      border-radius: 50%;
+      border: 1px solid var(--ok);
+      opacity: 0;
+      animation: live-ring 2.6s var(--ease) infinite;
+    }
 
-    .header-actions {
+    .status-dot.paused { background: var(--accent); }
+    .status-dot.paused::after { animation: none; opacity: 0; }
+    .status-dot.offline { background: var(--bad); }
+    .status-dot.offline::after { animation: none; opacity: 0; }
+
+    @keyframes live-ring {
+      0% { transform: scale(0.8); opacity: 0.65; }
+      70% { transform: scale(2.1); opacity: 0; }
+      100% { transform: scale(2.1); opacity: 0; }
+    }
+
+    .actions {
       display: flex;
       align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
+      gap: var(--s-2);
     }
 
-    button {
-      background: var(--bg);
-      color: var(--text);
-      border: 1px solid var(--border-strong);
-      border-radius: 5px;
-      padding: 5px 11px;
-      font-size: 12px;
+    /* Unified button system — one height, step on hover, sink on press */
+    .btn {
+      appearance: none;
+      height: 36px;
+      padding: 0 14px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--line-strong);
+      background: var(--card);
+      color: var(--ink);
       font-family: var(--sans);
+      font-size: 13px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
       cursor: pointer;
-      transition: border-color 120ms ease, background 120ms ease;
+      white-space: nowrap;
+      box-shadow: var(--specular);
+      transition: transform 150ms var(--ease), background-color 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease);
     }
 
-    button:hover {
-      border-color: var(--muted);
-      background: var(--surface-alt);
+    .btn--primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-ink);
+      box-shadow: none;
     }
 
-    button.primary {
-      border-color: var(--amber);
-      color: var(--amber);
-      background: var(--amber-dim);
+    .btn--resume {
+      background: var(--ok);
+      border-color: var(--ok);
+      color: #06140e;
+      box-shadow: none;
     }
 
-    button.primary:hover {
-      background: rgba(245, 158, 11, 0.22);
+    @media (hover: hover) and (pointer: fine) {
+      .btn:hover {
+        transform: translateY(-1px);
+        background: var(--surface);
+        border-color: rgba(255, 255, 255, 0.26);
+      }
+      .btn--primary:hover {
+        background: #df9866;
+        border-color: #df9866;
+        color: var(--accent-ink);
+      }
+      .btn--resume:hover {
+        background: #4ade80;
+        border-color: #4ade80;
+      }
     }
 
-    button.paused-btn {
-      border-color: var(--green);
-      color: var(--green);
-      background: var(--green-dim);
+    .btn:active {
+      transform: translateY(1px) scale(0.985);
+      transition-duration: 90ms;
     }
 
+    .btn:focus-visible,
+    .seg:focus-visible,
+    .filter-chip:focus-visible,
+    .tab-btn:focus-visible,
+    .search-input:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    /* Main content canvas */
     main {
-      flex: 1;
-      padding: 16px 20px 20px;
+      padding-top: calc(var(--nav-h) + var(--s-5));
+      padding-bottom: var(--s-6);
       display: flex;
       flex-direction: column;
-      gap: 14px;
-      max-width: 1600px;
-      width: 100%;
-      margin: 0 auto;
+      gap: var(--s-4);
     }
 
+    .enter {
+      animation: settle 480ms var(--ease-enter) both;
+    }
+    .enter-d1 { animation-delay: 60ms; }
+    .enter-d2 { animation-delay: 120ms; }
+    .enter-d3 { animation-delay: 180ms; }
+
+    @keyframes settle {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* KPI row — one card family, equal height, hairline + top specular */
     .kpi-grid {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 12px;
+      gap: var(--s-4);
     }
 
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 14px 16px;
+    .kpi-card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: var(--r-lg);
+      box-shadow: var(--specular);
+      padding: 20px 22px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: var(--s-2);
     }
 
-    .kpi-label {
-      color: var(--muted);
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      margin-bottom: 6px;
-    }
-
-    .kpi-value {
-      font-size: 24px;
-      font-weight: 600;
-      letter-spacing: -0.02em;
-    }
-
-    .kpi-sub {
-      margin-top: 4px;
-      font-size: 12px;
-      color: var(--text);
-      opacity: 0.85;
-    }
-
-    .kpi-explain {
-      margin-top: 4px;
-      font-size: 11px;
-      color: var(--muted);
-    }
-
-    .accent-green { color: var(--green); }
-    .accent-amber { color: var(--amber); }
-    .accent-red { color: var(--red); }
-
-    .timeline-card {
-      padding: 12px 16px;
-    }
-
-    .section-head {
+    .kpi-card__top {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 10px;
-      gap: 12px;
-      flex-wrap: wrap;
+      gap: var(--s-2);
     }
 
-    .section-title {
-      font-size: 12px;
+    .kpi-card__label {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+
+    .kpi-card__pill {
+      font-size: 13px;
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: var(--r-sm);
+      background: var(--surface);
+      color: var(--ink-soft);
+    }
+
+    .kpi-card__pill.ok { background: var(--ok-soft); color: var(--ok); }
+    .kpi-card__pill.accent { background: var(--accent-soft); color: var(--accent); }
+    .kpi-card__pill.bad { background: var(--bad-soft); color: var(--bad); }
+
+    .kpi-card__value {
+      font-size: 32px;
       font-weight: 600;
-      color: var(--text);
-      letter-spacing: 0.01em;
+      letter-spacing: -0.03em;
+      line-height: 1.1;
+      color: var(--ink);
+    }
+
+    .kpi-card__desc {
+      font-size: 13px;
+      line-height: 1.45;
+      color: var(--muted);
+    }
+
+    /* Pipeline diagram + prefix timeline strip */
+    .flow-card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: var(--r-lg);
+      box-shadow: var(--specular);
+      padding: 20px 22px;
+      display: grid;
+      grid-template-columns: 360px minmax(0, 1fr);
+      gap: var(--s-5);
+      align-items: center;
+    }
+
+    .pipeline-diagram {
+      display: flex;
+      flex-direction: column;
+      gap: var(--s-2);
+      padding-right: var(--s-5);
+      border-right: 1px solid var(--line);
+    }
+
+    .section-label {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--s-3);
+    }
+
+    .section-label span.sub {
+      color: var(--muted);
+      font-weight: 400;
+    }
+
+    .diagram-svg {
+      width: 100%;
+      height: 54px;
+      display: block;
+    }
+
+    .pulse-path {
+      stroke: var(--accent);
+      stroke-width: 1.6;
+      stroke-dasharray: 26 140;
+      stroke-linecap: round;
+      animation: pulse-flow 3.2s linear infinite;
+    }
+
+    .pulse-path.paused {
+      animation-play-state: paused;
+      opacity: 0.25;
+    }
+
+    @keyframes pulse-flow {
+      from { stroke-dashoffset: 166; }
+      to { stroke-dashoffset: 0; }
+    }
+
+    .timeline-col {
+      display: flex;
+      flex-direction: column;
+      gap: var(--s-3);
+      min-width: 0;
     }
 
     .legend {
       display: flex;
-      gap: 14px;
-      font-size: 11px;
-      color: var(--muted);
+      align-items: center;
+      gap: var(--s-4);
       flex-wrap: wrap;
+      font-size: 13px;
+      color: var(--muted);
     }
 
-    .legend-item {
+    .legend__item {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
+      gap: 6px;
     }
 
     .swatch {
-      width: 9px;
-      height: 9px;
+      width: 8px;
+      height: 8px;
       border-radius: 2px;
-      display: inline-block;
     }
 
     .timeline-track {
+      height: 36px;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+      padding: 5px;
       display: flex;
       align-items: stretch;
-      gap: 3px;
-      height: 28px;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 4px;
-      padding: 4px;
+      gap: 4px;
       overflow-x: auto;
     }
 
-    .seg {
-      border-radius: 2px;
-      min-width: 8px;
-      height: 100%;
-    }
-
-    .seg.full { background: var(--green); opacity: 0.85; }
-    .seg.diff { background: var(--amber); }
-    .seg.stub { background: var(--blue); }
-    .seg.passthrough { background: #4b5563; }
-    .seg.compaction_reset { background: var(--red); }
-
-    .workspace {
-      display: grid;
-      grid-template-columns: 1.15fr 0.85fr;
-      gap: 12px;
-      flex: 1;
-      min-height: 440px;
-    }
-
-    .panel {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 6px;
+    .timeline-empty {
       display: flex;
-      flex-direction: column;
+      align-items: center;
+      padding: 0 10px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .seg {
+      border: none;
+      padding: 0;
+      border-radius: 4px;
+      min-width: 12px;
+      cursor: pointer;
+      opacity: 0.85;
+      transition: transform 150ms var(--ease), opacity 150ms var(--ease);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .seg:hover {
+        opacity: 1;
+        transform: scaleY(1.08);
+      }
+    }
+
+    .seg.selected {
+      opacity: 1;
+      outline: 2px solid var(--ink);
+      outline-offset: 1px;
+    }
+
+    .seg.full { background: var(--ok); }
+    .seg.diff { background: var(--accent); }
+    .seg.stub { background: var(--stub); }
+    .seg.passthrough { background: #525866; }
+    .seg.compaction_reset { background: var(--bad); }
+
+    /* Main App Frame — single unified workbench window */
+    .workbench {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: var(--r-lg);
+      box-shadow: var(--specular);
+      display: grid;
+      grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+      min-height: 540px;
       overflow: hidden;
     }
 
-    .panel-head {
-      padding: 10px 14px;
-      border-bottom: 1px solid var(--border);
+    .pane {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+    }
+
+    .pane--left {
+      border-right: 1px solid var(--line);
+    }
+
+    .pane__head {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--line);
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      background: var(--surface-alt);
+      gap: var(--s-3);
+      flex-wrap: wrap;
+      min-height: 58px;
     }
 
-    .filters {
+    .pane__title {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--ink);
       display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .count-tag {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+
+    .toolbar-row {
+      padding: 10px 18px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--s-3);
+      flex-wrap: wrap;
+      background: rgba(255, 255, 255, 0.015);
+    }
+
+    .filter-bar {
+      display: flex;
+      align-items: center;
       gap: 6px;
       flex-wrap: wrap;
     }
 
-    .pill {
-      padding: 2px 8px;
-      border-radius: 4px;
-      border: 1px solid var(--border-strong);
-      font-size: 11px;
-      color: var(--muted);
+    .filter-chip {
+      appearance: none;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--line);
       background: var(--bg);
-      cursor: pointer;
-    }
-
-    .pill.active {
-      color: var(--text);
-      border-color: var(--amber);
-      background: var(--amber-dim);
-    }
-
-    .table-wrap {
-      overflow-y: auto;
-      flex: 1;
-    }
-
-    table {
-      width: 100%;
-      border-collapse: collapse;
-    }
-
-    th {
-      text-align: left;
-      padding: 8px 12px;
-      font-size: 11px;
-      font-weight: 500;
       color: var(--muted);
-      border-bottom: 1px solid var(--border);
-      position: sticky;
-      top: 0;
-      background: var(--surface);
-    }
-
-    td {
-      padding: 8px 12px;
-      border-bottom: 1px solid var(--border);
-      vertical-align: middle;
-    }
-
-    tbody tr { cursor: pointer; }
-    tbody tr:hover { background: var(--surface-alt); }
-    tbody tr.selected { background: rgba(245, 158, 11, 0.08); }
-
-    .badge {
-      display: inline-block;
-      padding: 2px 6px;
-      border-radius: 4px;
-      font-size: 11px;
+      font-family: var(--sans);
+      font-size: 13px;
       font-weight: 500;
-      font-family: var(--mono);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: border-color 140ms var(--ease), color 140ms var(--ease), background-color 140ms var(--ease);
     }
 
-    .badge.diff { background: var(--amber-dim); color: var(--amber); }
-    .badge.stub { background: var(--blue-dim); color: var(--blue); }
-    .badge.full { background: var(--green-dim); color: var(--green); }
-    .badge.passthrough { background: rgba(139, 148, 158, 0.14); color: var(--muted); }
-    .badge.compaction_reset { background: var(--red-dim); color: var(--red); }
+    .filter-chip:hover {
+      color: var(--ink);
+      border-color: var(--line-strong);
+    }
 
-    .path-cell {
-      max-width: 240px;
+    .filter-chip.active {
+      color: var(--ink);
+      background: var(--accent-soft);
+      border-color: var(--accent-line);
+    }
+
+    .agent-icon {
+      width: 18px;
+      height: 18px;
+      border-radius: 4px;
+      object-fit: cover;
+      background: #ffffff;
+      flex-shrink: 0;
+      display: block;
+    }
+
+    .agent-icon--sm {
+      width: 16px;
+      height: 16px;
+      border-radius: 3px;
+    }
+
+    .search-input {
+      height: 30px;
+      width: 185px;
+      padding: 0 10px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--line);
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 13px;
+    }
+
+    .search-input::placeholder {
+      color: var(--muted);
+    }
+
+    /* Event stream rows */
+    .stream-list {
+      flex: 1;
+      overflow-y: auto;
+      max-height: 540px;
+    }
+
+    .read-row {
+      display: grid;
+      grid-template-columns: 44px minmax(0, 1fr) 114px 128px 46px;
+      align-items: center;
+      gap: var(--s-3);
+      padding: 11px 18px;
+      border-bottom: 1px solid var(--line);
+      cursor: pointer;
+      position: relative;
+      transition: background-color 140ms var(--ease);
+    }
+
+    .read-row:hover {
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    .read-row.selected {
+      background: rgba(212, 137, 84, 0.08);
+    }
+
+    .read-row.selected::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: var(--accent);
+    }
+
+    .read-row__turn {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .read-row__file {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .file-meta {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .file-name {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink);
+      white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+
+    .file-dir {
+      font-size: 13px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .action-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3px 8px;
+      border-radius: var(--r-sm);
+      font-size: 13px;
+      font-weight: 500;
+      white-space: nowrap;
+      width: fit-content;
+    }
+
+    .action-badge.diff { background: var(--accent-soft); color: var(--accent); }
+    .action-badge.stub { background: var(--stub-soft); color: var(--stub); }
+    .action-badge.full { background: var(--ok-soft); color: var(--ok); }
+    .action-badge.passthrough { background: var(--surface); color: var(--muted); }
+    .action-badge.compaction_reset { background: var(--bad-soft); color: var(--bad); }
+
+    .tok-cell {
+      text-align: right;
+      font-size: 13px;
+      color: var(--ink-soft);
       white-space: nowrap;
     }
 
-    .inspector-body {
-      padding: 12px 14px;
-      overflow-y: auto;
+    .tok-cell__saved {
+      display: block;
+      font-size: 13px;
+      color: var(--ok);
+    }
+
+    .kv-tag {
+      text-align: right;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ok);
+    }
+
+    .kv-tag.brk { color: var(--bad); }
+
+    /* Right pane — Inspector */
+    .pane--right {
+      background: var(--surface);
+    }
+
+    .tab-group {
+      display: inline-flex;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: var(--r-sm);
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .tab-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-family: var(--sans);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 5px 11px;
+      border-radius: 4px;
+      cursor: pointer;
+      transition: background-color 180ms var(--ease), color 180ms var(--ease);
+    }
+
+    .tab-btn:hover { color: var(--ink); }
+
+    .tab-btn.active {
+      background: var(--ink);
+      color: var(--bg);
+    }
+
+    .inspector-scroll {
       flex: 1;
+      overflow-y: auto;
+      max-height: 590px;
+      padding: 18px;
       display: flex;
       flex-direction: column;
+      gap: var(--s-4);
+    }
+
+    .detail-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: var(--s-3);
+      padding-bottom: var(--s-3);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .detail-file {
+      display: flex;
+      align-items: center;
       gap: 10px;
+      min-width: 0;
     }
 
-    .meta-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 5px;
-      padding: 10px;
-      font-size: 12px;
+    .detail-file__path {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink);
+      word-break: break-all;
     }
 
-    .meta-key { color: var(--muted); font-size: 11px; }
-
-    .code-box {
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 5px;
-      padding: 10px 12px;
-      font-family: var(--mono);
-      font-size: 11.5px;
-      line-height: 1.5;
-      overflow-x: auto;
-      white-space: pre;
-      flex: 1;
-    }
-
-    .diff-add { color: var(--green); }
-    .diff-del { color: var(--red); }
-    .diff-hunk { color: var(--amber); }
-    .diff-meta { color: var(--blue); }
-
-    .empty {
-      padding: 36px 20px;
-      text-align: center;
+    .detail-file__sub {
+      font-size: 13px;
       color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .savings-meter {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .meter-row {
+      display: grid;
+      grid-template-columns: 76px minmax(0, 1fr) 92px;
+      align-items: center;
+      gap: var(--s-3);
+      font-size: 13px;
+    }
+
+    .meter-label { color: var(--muted); }
+
+    .meter-bar {
+      height: 8px;
+      background: var(--bg);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+
+    .meter-fill {
+      height: 100%;
+      border-radius: 4px;
+      transition: width 320ms var(--ease);
+    }
+
+    .meter-fill.raw { background: rgba(255, 255, 255, 0.24); }
+    .meter-fill.sent { background: var(--accent); }
+    .meter-fill.sent-ok { background: var(--ok); }
+
+    /* Code & unified diff surface */
+    .code-view {
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 13px;
+      line-height: 1.55;
+      padding: 12px 0;
+    }
+
+    .code-line {
+      padding: 0 14px;
+      white-space: pre;
+      min-height: 20px;
+    }
+
+    .code-line.add {
+      background: rgba(52, 211, 153, 0.1);
+      color: #6ee7b7;
+    }
+
+    .code-line.del {
+      background: rgba(248, 113, 113, 0.1);
+      color: #fca5a5;
+    }
+
+    .code-line.hunk {
+      color: var(--accent);
+      background: rgba(212, 137, 84, 0.08);
+      margin: 4px 0;
+    }
+
+    .code-line.meta {
+      color: var(--stub);
+    }
+
+    .specs-list {
+      border-top: 1px solid var(--line);
+    }
+
+    .spec-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--s-4);
+      padding: 10px 0;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+    }
+
+    .spec-row__k { color: var(--muted); }
+    .spec-row__v { color: var(--ink); text-align: right; word-break: break-all; }
+
+    /* Empty state — clean, single clear action */
+    .empty-state {
+      padding: 56px 24px;
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 12px;
+      justify-content: center;
+      text-align: center;
+      gap: var(--s-4);
+      color: var(--muted);
     }
 
-    .empty p {
-      max-width: 420px;
+    .empty-state__title {
+      font-size: 16px;
+      font-weight: 500;
+      color: var(--ink);
     }
 
-    @media (max-width: 1024px) {
+    .empty-state__text {
+      max-width: 380px;
+      font-size: 14px;
+      line-height: 1.55;
+      color: var(--muted);
+    }
+
+    /* Footer bar */
+    footer.foot {
+      border-top: 1px solid var(--line);
+      padding: 18px 0 28px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .foot__inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--s-4);
+      flex-wrap: wrap;
+    }
+
+    .kbd {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--line-strong);
+      background: var(--card);
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--ink-soft);
+    }
+
+    @media (max-width: 960px) {
       .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .workspace { grid-template-columns: 1fr; }
+      .flow-card { grid-template-columns: 1fr; }
+      .pipeline-diagram { padding-right: 0; padding-bottom: var(--s-4); border-right: none; border-bottom: 1px solid var(--line); }
+      .workbench { grid-template-columns: 1fr; }
+      .pane--left { border-right: none; border-bottom: 1px solid var(--line); }
+    }
+
+    @media (max-width: 640px) {
+      .wrap { padding-left: var(--s-4); padding-right: var(--s-4); }
+      .kpi-grid { grid-template-columns: 1fr; }
+      .brand__divider, .brand__sub { display: none; }
+      .actions .btn--hide-sm { display: none; }
+      .read-row { grid-template-columns: 38px minmax(0, 1fr) 92px; }
+      .tok-cell, .kv-tag { display: none; }
+      .search-input { width: 100%; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
     }
   </style>
 </head>
 <body>
-  <header>
-    <div class="brand">
-      <div class="brand-mark">DR</div>
-      <h1>DiffRead</h1>
-      <span class="status-pill mono" id="conn-pill">
-        <span class="dot" id="conn-dot"></span>
-        <span id="conn-text">active</span>
-      </span>
-    </div>
-    <div class="header-actions">
-      <button id="pause-btn" type="button">Pause</button>
-      <button id="demo-btn" class="primary" type="button">Run demo</button>
-      <button id="export-btn" type="button">Export JSON</button>
-      <button id="reset-btn" type="button">Clear</button>
+  <header class="topbar">
+    <div class="wrap topbar__inner">
+      <a class="skip-link" href="#main">Skip to inspector</a>
+      <div class="brand">
+        <div class="brand__mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <rect x="2" y="2.5" width="5" height="11" rx="1.2" fill="#f4f4f6" opacity="0.9"/>
+            <rect x="9" y="2.5" width="5" height="4.5" rx="1.2" fill="#d48954"/>
+            <rect x="9" y="9" width="5" height="4.5" rx="1.2" fill="#34d399" opacity="0.85"/>
+          </svg>
+        </div>
+        <span class="brand__name">DiffRead</span>
+        <span class="brand__divider" aria-hidden="true"></span>
+        <span class="status-chip mono" id="status-chip">
+          <span class="status-dot" id="status-dot"></span>
+          <span id="status-text">active</span>
+        </span>
+      </div>
+
+      <div class="actions">
+        <button class="btn" id="pause-btn" type="button">Pause</button>
+        <button class="btn btn--primary" id="demo-btn" type="button">Run demo</button>
+        <button class="btn btn--hide-sm" id="export-btn" type="button">Export JSON</button>
+        <button class="btn btn--hide-sm" id="reset-btn" type="button">Clear</button>
+      </div>
     </div>
   </header>
 
-  <main>
-    <section class="kpi-grid">
-      <div class="card">
-        <div class="kpi-label">Tokens saved</div>
-        <div class="kpi-value mono accent-green" id="kpi-saved">0</div>
-        <div class="kpi-sub mono" id="kpi-saved-sub">0.0% across 0 reads</div>
-        <div class="kpi-explain">Duplicate file lines skipped on re-reads.</div>
+  <main id="main" class="wrap">
+    <section class="kpi-grid enter" aria-label="Session metrics">
+      <article class="kpi-card">
+        <div class="kpi-card__top">
+          <span class="kpi-card__label">Tokens saved</span>
+          <span class="kpi-card__pill ok mono" id="kpi-saved-pct">0.0%</span>
+        </div>
+        <div class="kpi-card__value mono" id="kpi-saved">0</div>
+        <div class="kpi-card__desc" id="kpi-saved-sub">Duplicate lines skipped across 0 reads.</div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-card__top">
+          <span class="kpi-card__label">KV cache integrity</span>
+          <span class="kpi-card__pill ok mono" id="kpi-kv-breaks">0 breaks</span>
+        </div>
+        <div class="kpi-card__value mono" id="kpi-kv">100.0%</div>
+        <div class="kpi-card__desc" id="kpi-kv-sub">Prior prompt turns stay byte-identical.</div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-card__top">
+          <span class="kpi-card__label">Context runway</span>
+          <span class="kpi-card__pill accent mono" id="kpi-ops">0 diffs · 0 stubs</span>
+        </div>
+        <div class="kpi-card__value mono" id="kpi-runway">1.00x</div>
+        <div class="kpi-card__desc">How much longer sessions run before compaction.</div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-card__top">
+          <span class="kpi-card__label">Estimated savings</span>
+          <span class="kpi-card__pill mono" id="kpi-sessions">0 sessions</span>
+        </div>
+        <div class="kpi-card__value mono" id="kpi-cost">$0.000</div>
+        <div class="kpi-card__desc" id="kpi-cost-sub">Input token cost avoided at standard API rates.</div>
+      </article>
+    </section>
+
+    <section class="flow-card enter enter-d1" aria-label="Proxy pipeline and prefix timeline">
+      <div class="pipeline-diagram">
+        <div class="section-label">
+          <span>Local proxy pipeline</span>
+          <span class="sub mono" id="diagram-state">append-only</span>
+        </div>
+        <svg class="diagram-svg" viewBox="0 0 320 54" fill="none" role="img" aria-label="Coding agent to DiffRead ledger to upstream model API">
+          <rect x="1" y="11" width="78" height="32" rx="6" fill="#191a1e" stroke="rgba(255,255,255,0.14)"/>
+          <text x="40" y="31" text-anchor="middle" fill="#f4f4f6" font-size="11.5" font-weight="500" font-family="Inter, system-ui, sans-serif">Agents</text>
+
+          <line x1="80" y1="27" x2="118" y2="27" stroke="rgba(255,255,255,0.16)" stroke-width="1.2"/>
+          <line id="pulse-1" class="pulse-path" x1="80" y1="27" x2="118" y2="27"/>
+
+          <rect x="119" y="7" width="90" height="40" rx="6" fill="#191a1e" stroke="rgba(212,137,84,0.55)"/>
+          <text x="164" y="25" text-anchor="middle" fill="#f4f4f6" font-size="11.5" font-weight="600" font-family="Inter, system-ui, sans-serif">DiffRead</text>
+          <text x="164" y="39" text-anchor="middle" fill="#d48954" font-size="10" font-family="ui-monospace, monospace">KV ledger</text>
+
+          <line x1="210" y1="27" x2="246" y2="27" stroke="rgba(255,255,255,0.16)" stroke-width="1.2"/>
+          <line id="pulse-2" class="pulse-path" x1="210" y1="27" x2="246" y2="27"/>
+
+          <rect x="247" y="11" width="72" height="32" rx="6" fill="#191a1e" stroke="rgba(52,211,153,0.4)"/>
+          <text x="283" y="31" text-anchor="middle" fill="#34d399" font-size="11.5" font-weight="500" font-family="Inter, system-ui, sans-serif">LLM API</text>
+        </svg>
       </div>
-      <div class="card">
-        <div class="kpi-label">KV cache integrity</div>
-        <div class="kpi-value mono" id="kpi-kv">100.0%</div>
-        <div class="kpi-sub mono" id="kpi-kv-sub">0 prefix breaks</div>
-        <div class="kpi-explain">Prior turns stay unchanged so provider prompt cache hits stay intact.</div>
-      </div>
-      <div class="card">
-        <div class="kpi-label">Context runway</div>
-        <div class="kpi-value mono accent-amber" id="kpi-runway">1.00x</div>
-        <div class="kpi-sub mono" id="kpi-runway-sub">0 diffs · 0 stubs</div>
-        <div class="kpi-explain">How much longer your session runs before hitting context limits.</div>
-      </div>
-      <div class="card">
-        <div class="kpi-label">Estimated savings</div>
-        <div class="kpi-value mono" id="kpi-cost">$0.000</div>
-        <div class="kpi-sub mono" id="kpi-cost-sub">0 active sessions</div>
-        <div class="kpi-explain">Estimated API input cost avoided at standard token rates.</div>
+
+      <div class="timeline-col">
+        <div class="section-label">
+          <span>Prefix timeline</span>
+          <div class="legend">
+            <span class="legend__item"><span class="swatch" style="background:var(--ok)"></span>Full baseline</span>
+            <span class="legend__item"><span class="swatch" style="background:var(--accent)"></span>Unified diff</span>
+            <span class="legend__item"><span class="swatch" style="background:var(--stub)"></span>Unchanged stub</span>
+            <span class="legend__item"><span class="swatch" style="background:var(--bad)"></span>Compaction reset</span>
+          </div>
+        </div>
+        <div class="timeline-track" id="timeline-track">
+          <div class="timeline-empty">Click any turn segment after reads arrive to inspect its exact diff.</div>
+        </div>
       </div>
     </section>
 
-    <section class="card timeline-card">
-      <div class="section-head">
-        <div class="section-title">Prefix timeline (each block width matches tokens sent)</div>
-        <div class="legend">
-          <span class="legend-item"><span class="swatch" style="background:var(--green)"></span><span>First full read</span></span>
-          <span class="legend-item"><span class="swatch" style="background:var(--amber)"></span><span>Compact diff</span></span>
-          <span class="legend-item"><span class="swatch" style="background:var(--blue)"></span><span>Unchanged stub</span></span>
-          <span class="legend-item"><span class="swatch" style="background:var(--red)"></span><span>Compaction reset</span></span>
+    <section class="workbench enter enter-d2" aria-label="Intercepted reads and diff inspector">
+      <div class="pane pane--left">
+        <div class="pane__head">
+          <div class="pane__title">
+            <span>Intercepted file reads</span>
+            <span class="count-tag mono" id="stream-count">0</span>
+          </div>
+          <input class="search-input" id="search-input" type="search" placeholder="Filter by file..." aria-label="Filter file reads by path">
         </div>
-      </div>
-      <div class="timeline-track" id="timeline-track"></div>
-    </section>
 
-    <section class="workspace">
-      <div class="panel">
-        <div class="panel-head">
-          <div class="section-title">Intercepted file reads</div>
-          <div class="filters" id="agent-filters"></div>
+        <div class="toolbar-row">
+          <div class="filter-bar" id="agent-filters" role="group" aria-label="Filter by agent"></div>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Turn</th>
-                <th>Agent</th>
-                <th>File</th>
-                <th>Action</th>
-                <th>Raw -&gt; Sent</th>
-                <th>KV</th>
-              </tr>
-            </thead>
-            <tbody id="events-tbody"></tbody>
-          </table>
-          <div class="empty" id="empty-state">
-            <p>No file reads recorded yet. Use your coding agent normally or run a 6-step refactoring demo to see DiffRead in action.</p>
-            <button id="empty-demo-btn" class="primary" type="button">Run live 6-step demo</button>
+
+        <div class="stream-list" id="stream-list">
+          <div class="empty-state" id="empty-state">
+            <div class="empty-state__title">No file reads captured yet</div>
+            <p class="empty-state__text">Use any configured coding agent as usual, or run the 6-step refactoring demo to see live unified diffs and KV cache verification.</p>
+            <button class="btn btn--primary" id="empty-demo-btn" type="button">Run 6-step demo</button>
           </div>
         </div>
       </div>
 
-      <div class="panel">
-        <div class="panel-head">
-          <div class="section-title">What was sent to the model</div>
-          <div class="filters">
-            <span class="pill active" id="tab-sent">Sent delta</span>
-            <span class="pill" id="tab-raw">Original file</span>
+      <div class="pane pane--right">
+        <div class="pane__head">
+          <div class="tab-group" role="tablist" aria-label="Inspector view">
+            <button class="tab-btn active" id="tab-sent" role="tab" aria-selected="true" type="button">Sent delta</button>
+            <button class="tab-btn" id="tab-raw" role="tab" aria-selected="false" type="button">Original</button>
+            <button class="tab-btn" id="tab-meta" role="tab" aria-selected="false" type="button">Details</button>
           </div>
+          <button class="btn" id="copy-btn" type="button">Copy diff</button>
         </div>
-        <div class="inspector-body" id="inspector-body">
-          <div class="empty"><p>Select a read on the left to see the exact unified diff or stub sent to your model.</p></div>
+
+        <div class="inspector-scroll" id="inspector-body">
+          <div class="empty-state">
+            <div class="empty-state__title">Select a read event</div>
+            <p class="empty-state__text">Choose any intercepted read on the left to inspect the exact unified diff, line shifts and token reduction sent to the model.</p>
+          </div>
         </div>
       </div>
     </section>
   </main>
 
+  <footer class="foot">
+    <div class="wrap foot__inner">
+      <span>DiffRead local proxy · 100% on-device · zero telemetry</span>
+      <span>Navigate reads with <span class="kbd">↑</span> <span class="kbd">↓</span> · Toggle pause anytime without breaking Desktop apps</span>
+    </div>
+  </footer>
+
   <script>
-    const LABELS = {
-      pause: "Pause",
-      resume: "Resume",
-      select_row: "Select a read on the left to see the exact unified diff or stub sent to your model.",
-      state_active: "active",
-      state_paused: "paused",
-      state_offline: "offline"
+    const AGENT_LABELS = {
+      "claude-code": "Claude Code",
+      "opencode": "OpenCode",
+      "codex": "Codex",
+      "antigravity": "Antigravity",
+      "github-copilot": "GitHub Copilot",
+      "factory-droid": "Factory Droid",
+      "pi": "Pi",
+      "oh-my-pi": "Oh My Pi",
+      "cline": "Cline",
+      "cursor": "Cursor",
+      "grok-build": "Grok Build",
+      "kilo-code": "Kilo Code",
+      "amp": "Amp",
+      "kimi-code": "Kimi Code",
+      "zcode": "ZCode",
+      "deepseek": "DeepSeek"
     };
 
     let snapshot = null;
     let selectedEventId = null;
     let activeAgent = "all";
+    let searchQuery = "";
     let inspectorTab = "sent";
     let connected = true;
 
@@ -549,144 +1155,291 @@
       return String(s || "")
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;");
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
     }
 
-    function updatePauseUi() {
+    function splitPath(fullPath) {
+      const normalized = String(fullPath || "").replace(/\\/g, "/");
+      const idx = normalized.lastIndexOf("/");
+      if (idx === -1) return { name: normalized, dir: "" };
+      return { name: normalized.slice(idx + 1), dir: normalized.slice(0, idx) };
+    }
+
+    function agentDisplayName(id) {
+      return AGENT_LABELS[id] || id;
+    }
+
+    function agentIconTag(id, small) {
+      const cls = small ? "agent-icon agent-icon--sm" : "agent-icon";
+      return `<img class="${cls}" src="/_diffread/icons/${encodeURIComponent(id)}" alt="${escapeHtml(agentDisplayName(id))}" onerror="this.style.display='none'">`;
+    }
+
+    function updateStatusUi() {
       const paused = snapshot ? Boolean(snapshot.paused) : false;
-      const dot = document.getElementById("conn-dot");
-      const txt = document.getElementById("conn-text");
+      const dot = document.getElementById("status-dot");
+      const txt = document.getElementById("status-text");
       const btn = document.getElementById("pause-btn");
+      const p1 = document.getElementById("pulse-1");
+      const p2 = document.getElementById("pulse-2");
+      const dState = document.getElementById("diagram-state");
 
       if (!connected) {
-        dot.className = "dot offline";
-        txt.textContent = LABELS.state_offline;
+        dot.className = "status-dot offline";
+        txt.textContent = "offline";
+        p1.classList.add("paused");
+        p2.classList.add("paused");
+        dState.textContent = "disconnected";
       } else if (paused) {
-        dot.className = "dot paused";
-        txt.textContent = LABELS.state_paused;
+        dot.className = "status-dot paused";
+        txt.textContent = "paused";
+        p1.classList.add("paused");
+        p2.classList.add("paused");
+        dState.textContent = "passthrough";
       } else {
-        dot.className = "dot";
-        txt.textContent = LABELS.state_active;
+        dot.className = "status-dot";
+        txt.textContent = "active";
+        p1.classList.remove("paused");
+        p2.classList.remove("paused");
+        dState.textContent = "append-only";
       }
 
-      btn.textContent = paused ? LABELS.resume : LABELS.pause;
-      btn.className = paused ? "paused-btn" : "";
+      btn.textContent = paused ? "Resume" : "Pause";
+      btn.className = paused ? "btn btn--resume" : "btn";
     }
 
-    function formatDiffHtml(text) {
-      return escapeHtml(text)
-        .split("\n")
-        .map((line) => {
-          if (line.startsWith("+") && !line.startsWith("+++")) return `<span class="diff-add">${line}</span>`;
-          if (line.startsWith("-") && !line.startsWith("---")) return `<span class="diff-del">${line}</span>`;
-          if (line.startsWith("@@")) return `<span class="diff-hunk">${line}</span>`;
-          if (line.startsWith("[DiffRead:")) return `<span class="diff-meta">${line}</span>`;
-          return line;
-        })
-        .join("\n");
+    function filteredEvents() {
+      if (!snapshot) return [];
+      const q = searchQuery.trim().toLowerCase();
+      return snapshot.recent_events.filter((e) => {
+        if (activeAgent !== "all" && e.agent !== activeAgent) return false;
+        if (q && !e.file_path.toLowerCase().includes(q) && !e.agent.toLowerCase().includes(q)) return false;
+        return true;
+      });
+    }
+
+    function renderDiffLines(text, isDiff) {
+      const lines = String(text || "").split("\n");
+      return lines.map((line) => {
+        let cls = "code-line";
+        if (isDiff) {
+          if (line.startsWith("+") && !line.startsWith("+++")) cls += " add";
+          else if (line.startsWith("-") && !line.startsWith("---")) cls += " del";
+          else if (line.startsWith("@@")) cls += " hunk";
+          else if (line.startsWith("[DiffRead:")) cls += " meta";
+        }
+        return `<div class="${cls}">${escapeHtml(line) || " "}</div>`;
+      }).join("");
     }
 
     function render() {
-      updatePauseUi();
+      updateStatusUi();
       if (!snapshot) return;
 
       document.getElementById("kpi-saved").textContent = fmtNum(snapshot.total_saved_tokens);
+      document.getElementById("kpi-saved-pct").textContent = `${snapshot.savings_percent.toFixed(1)}%`;
       document.getElementById("kpi-saved-sub").textContent =
-        `${snapshot.savings_percent.toFixed(1)}% · ${fmtNum(snapshot.total_reads)} reads`;
+        `Duplicate lines skipped across ${fmtNum(snapshot.total_reads)} reads.`;
 
-      const kvEl = document.getElementById("kpi-kv");
-      kvEl.textContent = `${snapshot.kv_cache_hit_percent.toFixed(1)}%`;
-      kvEl.className = "kpi-value mono " + (snapshot.kv_prefix_breaks === 0 ? "accent-green" : "accent-red");
+      document.getElementById("kpi-kv").textContent = `${snapshot.kv_cache_hit_percent.toFixed(1)}%`;
+      const brkEl = document.getElementById("kpi-kv-breaks");
+      brkEl.textContent = `${fmtNum(snapshot.kv_prefix_breaks)} breaks`;
+      brkEl.className = "kpi-card__pill mono " + (snapshot.kv_prefix_breaks === 0 ? "ok" : "bad");
       document.getElementById("kpi-kv-sub").textContent =
-        `${fmtNum(snapshot.kv_prefix_breaks)} breaks · ${fmtNum(snapshot.kv_verified_turns)} verified`;
+        `${fmtNum(snapshot.kv_verified_turns)} verified turns with intact prompt prefix.`;
 
       document.getElementById("kpi-runway").textContent = `${snapshot.runway_multiplier.toFixed(2)}x`;
-      document.getElementById("kpi-runway-sub").textContent =
+      document.getElementById("kpi-ops").textContent =
         `${fmtNum(snapshot.diffs_served)} diffs · ${fmtNum(snapshot.stubs_served)} stubs`;
 
       document.getElementById("kpi-cost").textContent = `$${snapshot.est_usd_saved.toFixed(3)}`;
+      document.getElementById("kpi-sessions").textContent =
+        `${snapshot.sessions.length} ${snapshot.sessions.length === 1 ? "session" : "sessions"}`;
       document.getElementById("kpi-cost-sub").textContent =
-        `${snapshot.sessions.length} sessions · ${fmtNum(snapshot.compaction_resets)} resets`;
+        `${fmtNum(snapshot.compaction_resets)} compaction resets handled cleanly.`;
 
+      // Prefix timeline bar
       const track = document.getElementById("timeline-track");
       track.innerHTML = "";
-      const maxTok = Math.max(1, ...snapshot.timeline.map((s) => s.raw_tokens));
-      snapshot.timeline.forEach((seg) => {
-        const el = document.createElement("div");
-        el.className = `seg ${seg.action}`;
-        const widthPx = Math.max(8, Math.round((seg.sent_tokens / maxTok) * 90));
-        el.style.width = `${widthPx}px`;
-        el.title = `Turn #${seg.turn} · ${seg.action} · ${seg.raw_tokens} -> ${seg.sent_tokens} tok`;
-        track.appendChild(el);
-      });
+      const chronological = [...snapshot.recent_events].reverse();
+      if (chronological.length === 0) {
+        track.innerHTML = `<div class="timeline-empty">Click any turn segment after reads arrive to inspect its exact diff.</div>`;
+      } else {
+        const maxTok = Math.max(1, ...chronological.map((e) => e.raw_tokens));
+        chronological.forEach((ev) => {
+          const seg = document.createElement("button");
+          seg.type = "button";
+          seg.className = `seg ${ev.action}${ev.id === selectedEventId ? " selected" : ""}`;
+          const widthPx = Math.max(14, Math.round((ev.sent_tokens / maxTok) * 110));
+          seg.style.width = `${widthPx}px`;
+          seg.title = `Turn #${ev.turn_index} · ${agentDisplayName(ev.agent)} · ${ev.file_path} (${fmtNum(ev.raw_tokens)} -> ${fmtNum(ev.sent_tokens)} tok)`;
+          seg.setAttribute("aria-label", seg.title);
+          seg.onclick = () => { selectedEventId = ev.id; render(); };
+          track.appendChild(seg);
+        });
+      }
 
+      // Agent filters with official full-color icons
       const agents = ["all", ...new Set(snapshot.recent_events.map((e) => e.agent))];
       const filterWrap = document.getElementById("agent-filters");
       filterWrap.innerHTML = "";
       agents.forEach((a) => {
-        const pill = document.createElement("span");
-        pill.className = `pill ${activeAgent === a ? "active" : ""}`;
-        pill.textContent = a;
-        pill.onclick = () => { activeAgent = a; render(); };
-        filterWrap.appendChild(pill);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `filter-chip${activeAgent === a ? " active" : ""}`;
+        btn.innerHTML = a === "all"
+          ? `All agents`
+          : `${agentIconTag(a, true)}<span>${escapeHtml(agentDisplayName(a))}</span>`;
+        btn.onclick = () => { activeAgent = a; render(); };
+        filterWrap.appendChild(btn);
       });
 
-      const events = snapshot.recent_events.filter((e) => activeAgent === "all" || e.agent === activeAgent);
-      const tbody = document.getElementById("events-tbody");
-      const empty = document.getElementById("empty-state");
-      tbody.innerHTML = "";
+      // Read event list
+      const events = filteredEvents();
+      document.getElementById("stream-count").textContent = fmtNum(events.length);
+      const list = document.getElementById("stream-list");
 
       if (events.length === 0) {
-        empty.style.display = "flex";
-      } else {
-        empty.style.display = "none";
-        if (!selectedEventId || !events.some((e) => e.id === selectedEventId)) {
-          selectedEventId = events[0].id;
-        }
-        events.forEach((ev) => {
-          const tr = document.createElement("tr");
-          if (ev.id === selectedEventId) tr.className = "selected";
-          const actionLabel = ev.action === "diff"
-            ? `diff +${ev.lines_added}/-${ev.lines_removed}`
-            : ev.action;
-          const pct = ev.raw_tokens > 0 ? Math.round((ev.saved_tokens / ev.raw_tokens) * 100) : 0;
-          tr.innerHTML = `
-            <td class="mono">#${ev.turn_index}</td>
-            <td class="mono">${escapeHtml(ev.agent)}</td>
-            <td class="mono path-cell" title="${escapeHtml(ev.file_path)}">${escapeHtml(ev.file_path)}</td>
-            <td><span class="badge ${ev.action}">${escapeHtml(actionLabel)}</span></td>
-            <td class="mono">${fmtNum(ev.raw_tokens)} -&gt; ${fmtNum(ev.sent_tokens)} ${pct > 0 ? `(-${pct}%)` : ""}</td>
-            <td class="mono ${ev.kv_preserved ? "accent-green" : "accent-red"}">${ev.kv_preserved ? "OK" : "BRK"}</td>
-          `;
-          tr.onclick = () => { selectedEventId = ev.id; render(); };
-          tbody.appendChild(tr);
-        });
+        list.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-state__title">${snapshot.recent_events.length === 0 ? "No file reads captured yet" : "No matching reads"}</div>
+            <p class="empty-state__text">${snapshot.recent_events.length === 0
+              ? "Use any configured coding agent as usual, or run the 6-step refactoring demo to see live unified diffs and KV cache verification."
+              : "Adjust the agent filter or filename search to view other captured reads."}</p>
+            ${snapshot.recent_events.length === 0 ? `<button class="btn btn--primary" id="inline-demo-btn" type="button">Run 6-step demo</button>` : ""}
+          </div>`;
+        const inlineBtn = document.getElementById("inline-demo-btn");
+        if (inlineBtn) inlineBtn.onclick = triggerDemo;
+        renderInspector(null);
+        return;
       }
+
+      if (!selectedEventId || !events.some((e) => e.id === selectedEventId)) {
+        selectedEventId = events[0].id;
+      }
+
+      list.innerHTML = "";
+      events.forEach((ev) => {
+        const row = document.createElement("div");
+        row.className = `read-row${ev.id === selectedEventId ? " selected" : ""}`;
+        row.setAttribute("role", "button");
+        row.setAttribute("tabindex", "0");
+
+        const { name, dir } = splitPath(ev.file_path);
+        const actionLabel = ev.action === "diff"
+          ? `diff +${ev.lines_added}/-${ev.lines_removed}`
+          : ev.action === "compaction_reset"
+            ? "reset"
+            : ev.action;
+        const pct = ev.raw_tokens > 0 ? Math.round((ev.saved_tokens / ev.raw_tokens) * 100) : 0;
+
+        row.innerHTML = `
+          <span class="read-row__turn mono">#${ev.turn_index}</span>
+          <div class="read-row__file">
+            ${agentIconTag(ev.agent, false)}
+            <div class="file-meta">
+              <span class="file-name mono" title="${escapeHtml(ev.file_path)}">${escapeHtml(name)}</span>
+              <span class="file-dir mono">${escapeHtml(dir || agentDisplayName(ev.agent))}</span>
+            </div>
+          </div>
+          <span class="action-badge mono ${ev.action}">${escapeHtml(actionLabel)}</span>
+          <div class="tok-cell mono">
+            ${fmtNum(ev.raw_tokens)} -&gt; ${fmtNum(ev.sent_tokens)}
+            ${pct > 0 ? `<span class="tok-cell__saved">-${pct}%</span>` : ""}
+          </div>
+          <span class="kv-tag mono${ev.kv_preserved ? "" : " brk"}">${ev.kv_preserved ? "OK" : "BRK"}</span>
+        `;
+
+        const select = () => { selectedEventId = ev.id; render(); };
+        row.onclick = select;
+        row.onkeydown = (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            select();
+          }
+        };
+        list.appendChild(row);
+      });
 
       renderInspector(events.find((e) => e.id === selectedEventId));
     }
 
     function renderInspector(ev) {
       const box = document.getElementById("inspector-body");
+      const copyBtn = document.getElementById("copy-btn");
+
       if (!ev) {
-        box.innerHTML = `<div class="empty"><p>${escapeHtml(LABELS.select_row)}</p></div>`;
+        copyBtn.disabled = true;
+        box.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-state__title">Select a read event</div>
+            <p class="empty-state__text">Choose any intercepted read on the left to inspect the exact unified diff, line shifts and token reduction sent to the model.</p>
+          </div>`;
         return;
       }
-      const codeContent = inspectorTab === "sent"
-        ? (ev.diff_preview || ev.raw_preview || "Full file sent as baseline.")
-        : (ev.raw_preview || "No preview stored.");
+
+      copyBtn.disabled = false;
+      const pct = ev.raw_tokens > 0 ? Math.round((ev.saved_tokens / ev.raw_tokens) * 100) : 0;
+      const sentWidth = ev.raw_tokens > 0 ? Math.max(2, Math.round((ev.sent_tokens / ev.raw_tokens) * 100)) : 100;
+
+      const headerHtml = `
+        <div class="detail-header">
+          <div class="detail-file">
+            ${agentIconTag(ev.agent, false)}
+            <div>
+              <div class="detail-file__path mono">${escapeHtml(ev.file_path)}</div>
+              <div class="detail-file__sub">${escapeHtml(agentDisplayName(ev.agent))} · ${escapeHtml(ev.reason)}</div>
+            </div>
+          </div>
+          <span class="action-badge mono ${ev.action}">${pct > 0 ? `-${pct}% tok` : ev.action}</span>
+        </div>`;
+
+      if (inspectorTab === "meta") {
+        box.innerHTML = `
+          ${headerHtml}
+          <div class="savings-meter">
+            <div class="meter-row mono">
+              <span class="meter-label">Raw</span>
+              <div class="meter-bar"><div class="meter-fill raw" style="width:100%"></div></div>
+              <span>${fmtNum(ev.raw_tokens)} tok</span>
+            </div>
+            <div class="meter-row mono">
+              <span class="meter-label">Sent</span>
+              <div class="meter-bar"><div class="meter-fill ${pct > 0 ? "sent" : "sent-ok"}" style="width:${sentWidth}%"></div></div>
+              <span>${fmtNum(ev.sent_tokens)} tok</span>
+            </div>
+          </div>
+          <div class="specs-list">
+            <div class="spec-row"><span class="spec-row__k">Session ID</span><span class="spec-row__v mono">${escapeHtml(ev.session_id)}</span></div>
+            <div class="spec-row"><span class="spec-row__k">Tool &amp; protocol</span><span class="spec-row__v mono">${escapeHtml(ev.source_tool)} (${escapeHtml(ev.protocol)})</span></div>
+            <div class="spec-row"><span class="spec-row__k">Call ID</span><span class="spec-row__v mono">${escapeHtml(ev.call_id)}</span></div>
+            <div class="spec-row"><span class="spec-row__k">Payload size</span><span class="spec-row__v mono">${fmtNum(ev.raw_bytes)} B -&gt; ${fmtNum(ev.sent_bytes)} B</span></div>
+            <div class="spec-row"><span class="spec-row__k">Tokens saved</span><span class="spec-row__v mono">${fmtNum(ev.saved_tokens)} tok (${pct}%)</span></div>
+            <div class="spec-row"><span class="spec-row__k">KV prefix</span><span class="spec-row__v mono">${ev.kv_preserved ? "verified intact" : "break detected"}</span></div>
+          </div>`;
+        return;
+      }
+
+      const showSent = inspectorTab === "sent";
+      const content = showSent
+        ? (ev.diff_preview || ev.raw_preview || "Full file sent as initial baseline.")
+        : (ev.raw_preview || "Original preview not retained.");
 
       box.innerHTML = `
-        <div class="meta-grid mono">
-          <div><div class="meta-key">File</div>${escapeHtml(ev.file_path)}</div>
-          <div><div class="meta-key">Session</div>${escapeHtml(ev.session_id)}</div>
-          <div><div class="meta-key">Tool / Protocol</div>${escapeHtml(ev.source_tool)} (${escapeHtml(ev.protocol)})</div>
-          <div><div class="meta-key">Decision</div>${escapeHtml(ev.reason)}</div>
-          <div><div class="meta-key">Size (bytes)</div>${fmtNum(ev.raw_bytes)} -&gt; ${fmtNum(ev.sent_bytes)}</div>
-          <div><div class="meta-key">Tokens saved</div>${fmtNum(ev.saved_tokens)} tok</div>
+        ${headerHtml}
+        <div class="savings-meter">
+          <div class="meter-row mono">
+            <span class="meter-label">Raw</span>
+            <div class="meter-bar"><div class="meter-fill raw" style="width:100%"></div></div>
+            <span>${fmtNum(ev.raw_tokens)} tok</span>
+          </div>
+          <div class="meter-row mono">
+            <span class="meter-label">Sent</span>
+            <div class="meter-bar"><div class="meter-fill ${pct > 0 ? "sent" : "sent-ok"}" style="width:${sentWidth}%"></div></div>
+            <span>${fmtNum(ev.sent_tokens)} tok</span>
+          </div>
         </div>
-        <div class="code-box">${inspectorTab === "sent" ? formatDiffHtml(codeContent) : escapeHtml(codeContent)}</div>
-      `;
+        <div class="code-view">${renderDiffLines(content, showSent)}</div>`;
     }
 
     async function fetchState() {
@@ -698,7 +1451,7 @@
         render();
       } catch (_) {
         connected = false;
-        updatePauseUi();
+        updateStatusUi();
       }
     }
 
@@ -709,9 +1462,20 @@
 
     function connectStream() {
       const es = new EventSource("/_diffread/api/events");
-      es.onopen = () => { connected = true; updatePauseUi(); };
+      es.onopen = () => { connected = true; updateStatusUi(); };
       es.addEventListener("read", () => { fetchState(); });
-      es.onerror = () => { connected = false; updatePauseUi(); };
+      es.onerror = () => { connected = false; updateStatusUi(); };
+    }
+
+    function setTab(next) {
+      inspectorTab = next;
+      ["sent", "raw", "meta"].forEach((id) => {
+        const el = document.getElementById(`tab-${id}`);
+        const active = id === next;
+        el.classList.toggle("active", active);
+        el.setAttribute("aria-selected", String(active));
+      });
+      render();
     }
 
     document.getElementById("pause-btn").onclick = async () => {
@@ -726,18 +1490,25 @@
     document.getElementById("demo-btn").onclick = triggerDemo;
     document.getElementById("empty-demo-btn").onclick = triggerDemo;
 
-    document.getElementById("tab-sent").onclick = () => {
-      inspectorTab = "sent";
-      document.getElementById("tab-sent").classList.add("active");
-      document.getElementById("tab-raw").classList.remove("active");
+    document.getElementById("tab-sent").onclick = () => setTab("sent");
+    document.getElementById("tab-raw").onclick = () => setTab("raw");
+    document.getElementById("tab-meta").onclick = () => setTab("meta");
+
+    document.getElementById("search-input").oninput = (e) => {
+      searchQuery = e.target.value;
       render();
     };
 
-    document.getElementById("tab-raw").onclick = () => {
-      inspectorTab = "raw";
-      document.getElementById("tab-raw").classList.add("active");
-      document.getElementById("tab-sent").classList.remove("active");
-      render();
+    document.getElementById("copy-btn").onclick = async () => {
+      const ev = filteredEvents().find((e) => e.id === selectedEventId);
+      if (!ev) return;
+      const text = ev.diff_preview || ev.raw_preview || "";
+      try {
+        await navigator.clipboard.writeText(text);
+        const btn = document.getElementById("copy-btn");
+        btn.textContent = "Copied";
+        setTimeout(() => { btn.textContent = "Copy diff"; }, 1600);
+      } catch (_) {}
     };
 
     document.getElementById("reset-btn").onclick = async () => {
@@ -757,7 +1528,23 @@
       URL.revokeObjectURL(url);
     };
 
-    updatePauseUi();
+    document.addEventListener("keydown", (e) => {
+      if (document.activeElement && document.activeElement.tagName === "INPUT") return;
+      const events = filteredEvents();
+      if (events.length === 0) return;
+      const idx = events.findIndex((ev) => ev.id === selectedEventId);
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        selectedEventId = events[Math.min(events.length - 1, Math.max(0, idx) + 1)].id;
+        render();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        selectedEventId = events[Math.max(0, idx - 1)].id;
+        render();
+      }
+    });
+
+    updateStatusUi();
     fetchState();
     connectStream();
     setInterval(fetchState, 4000);

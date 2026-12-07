@@ -4,7 +4,7 @@ use crate::protocol::{extract_usage_from_response, resolve_route, transform_requ
 use crate::telemetry::ReadEvent;
 use axum::Router;
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Json};
@@ -46,6 +46,7 @@ pub fn build_router(state: ProxyState) -> Router {
     Router::new()
         .route("/_diffread", get(inspector_page))
         .route("/_diffread/", get(inspector_page))
+        .route("/_diffread/icons/{name}", get(agent_icon_handler))
         .route("/_diffread/health", get(health_handler))
         .route("/_diffread/api/state", get(state_handler))
         .route("/_diffread/api/events", get(events_sse_handler))
@@ -78,6 +79,94 @@ pub async fn serve(listener: TcpListener, state: ProxyState) -> Result<(), Strin
 
 async fn inspector_page() -> Html<&'static str> {
     Html(INSPECTOR_HTML)
+}
+
+async fn agent_icon_handler(AxumPath(name): AxumPath<String>) -> Response<Body> {
+    let key = name
+        .trim_end_matches(".png")
+        .trim_end_matches(".jpg")
+        .to_ascii_lowercase();
+
+    let asset: Option<(&'static [u8], &'static str)> = match key.as_str() {
+        "claude-code" | "claude" | "anthropic" => Some((
+            include_bytes!("../../.github/assets/agents/claude-code.png"),
+            "image/png",
+        )),
+        "opencode" => Some((
+            include_bytes!("../../.github/assets/agents/opencode.png"),
+            "image/png",
+        )),
+        "codex" | "openai" => Some((
+            include_bytes!("../../.github/assets/agents/codex.png"),
+            "image/png",
+        )),
+        "antigravity" | "gemini" => Some((
+            include_bytes!("../../.github/assets/agents/antigravity.png"),
+            "image/png",
+        )),
+        "github-copilot" | "copilot" => Some((
+            include_bytes!("../../.github/assets/agents/github-copilot.png"),
+            "image/png",
+        )),
+        "factory-droid" | "droid" => Some((
+            include_bytes!("../../.github/assets/agents/factory-droid.png"),
+            "image/png",
+        )),
+        "pi" => Some((
+            include_bytes!("../../.github/assets/agents/pi.jpg"),
+            "image/jpeg",
+        )),
+        "oh-my-pi" | "omp" => Some((
+            include_bytes!("../../.github/assets/agents/oh-my-pi.png"),
+            "image/png",
+        )),
+        "cline" => Some((
+            include_bytes!("../../.github/assets/agents/cline.png"),
+            "image/png",
+        )),
+        "cursor" => Some((
+            include_bytes!("../../.github/assets/agents/cursor.png"),
+            "image/png",
+        )),
+        "grok-build" | "grok" | "xai" => Some((
+            include_bytes!("../../.github/assets/agents/grok-build.png"),
+            "image/png",
+        )),
+        "kilo-code" | "kilocode" => Some((
+            include_bytes!("../../.github/assets/agents/kilo-code.png"),
+            "image/png",
+        )),
+        "amp" => Some((
+            include_bytes!("../../.github/assets/agents/amp.png"),
+            "image/png",
+        )),
+        "kimi-code" | "kimi" | "moonshot" => Some((
+            include_bytes!("../../.github/assets/agents/kimi-code.jpg"),
+            "image/jpeg",
+        )),
+        "zcode" | "zai" => Some((
+            include_bytes!("../../.github/assets/agents/zcode.png"),
+            "image/png",
+        )),
+        "deepseek" => Some((
+            include_bytes!("../../.github/assets/agents/deepseek.png"),
+            "image/png",
+        )),
+        _ => None,
+    };
+
+    match asset {
+        Some((bytes, mime)) => Response::builder()
+            .status(StatusCode::OK)
+            .header("content-type", mime)
+            .header("cache-control", "public, max-age=86400")
+            .body(Body::from(bytes))
+            .unwrap_or_else(|_| Response::new(Body::empty())),
+        None => Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .body(Body::empty())
+            .unwrap_or_else(|_| Response::new(Body::empty())),
+    }
 }
 
 async fn health_handler() -> Json<serde_json::Value> {
