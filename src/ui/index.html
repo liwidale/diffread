@@ -196,6 +196,16 @@
       color: var(--ink);
     }
 
+    .chip__stat {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted-2);
+    }
+
+    .chip.active .chip__stat {
+      color: var(--muted);
+    }
+
     .agent-icon {
       width: 16px;
       height: 16px;
@@ -847,6 +857,13 @@
       return Number(n || 0).toLocaleString("en-US");
     }
 
+    function fmtCompact(n) {
+      const v = Number(n || 0);
+      if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
+      if (v >= 1_000) return `${(v / 1_000).toFixed(1)}k`;
+      return `${v}`;
+    }
+
     function escapeHtml(s) {
       return String(s || "")
         .replace(/&/g, "&amp;")
@@ -962,16 +979,36 @@
         track.appendChild(seg);
       });
 
-      const agents = ["all", ...new Set(snapshot.recent_events.map((e) => e.agent))];
+      const sessionSavedByAgent = new Map();
+      snapshot.recent_events.forEach((e) => {
+        sessionSavedByAgent.set(e.agent, (sessionSavedByAgent.get(e.agent) || 0) + (e.saved_tokens || 0));
+      });
+      const histByAgent = new Map();
+      (snapshot.history?.by_agent || []).forEach((b) => {
+        histByAgent.set(b.agent, b);
+      });
+      const agentIds = new Set(snapshot.recent_events.map((e) => e.agent));
+      if (useHist) {
+        histByAgent.forEach((_, id) => agentIds.add(id));
+      }
+      const agents = ["all", ...agentIds];
       const filterWrap = document.getElementById("agent-filters");
       filterWrap.innerHTML = "";
       agents.forEach((a) => {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = `chip${activeAgent === a ? " active" : ""}`;
-        btn.innerHTML = a === "all"
-          ? `All`
-          : `${agentIconTag(a, false)}<span>${escapeHtml(agentDisplayName(a))}</span>`;
+        if (a === "all") {
+          btn.innerHTML = `All`;
+        } else {
+          const histRow = histByAgent.get(a);
+          const tok = useHist ? (histRow?.saved_tokens || 0) : (sessionSavedByAgent.get(a) || 0);
+          const statHtml = tok > 0 ? `<span class="chip__stat">${fmtCompact(tok)}</span>` : "";
+          if (histRow) {
+            btn.title = `${agentDisplayName(a)}: ${fmtNum(histRow.saved_tokens)} tok saved ($${histRow.est_usd_saved.toFixed(3)})`;
+          }
+          btn.innerHTML = `${agentIconTag(a, false)}<span>${escapeHtml(agentDisplayName(a))}</span>${statHtml}`;
+        }
         btn.onclick = () => { activeAgent = a; render(); };
         filterWrap.appendChild(btn);
       });

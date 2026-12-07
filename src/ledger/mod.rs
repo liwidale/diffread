@@ -788,19 +788,7 @@ impl SessionLedger {
 
     fn push_event(&self, event: ReadEvent) {
         if !event.dry_run && event.action != ReadAction::CompactionReset {
-            let rec = HistoryRecord {
-                timestamp: event.timestamp,
-                agent: event.agent.clone(),
-                model: event.model.clone(),
-                action: event.action.clone(),
-                raw_tokens: event.raw_tokens as u64,
-                sent_tokens: event.sent_tokens as u64,
-                saved_tokens: event.saved_tokens as u64,
-                est_usd_saved: DashboardSnapshot::estimate_usd_saved_for_model(
-                    event.saved_tokens as u64,
-                    event.model.as_deref(),
-                ),
-            };
+            let rec = history_record_from_event(&event);
             if let Ok(mut h) = self.history.lock() {
                 h.push(rec.clone());
             }
@@ -945,6 +933,30 @@ fn load_and_prune_history(path: &Path) -> Vec<HistoryRecord> {
         let _ = std::fs::write(path, rewritten);
     }
     kept
+}
+
+fn history_record_from_event(event: &ReadEvent) -> HistoryRecord {
+    HistoryRecord {
+        timestamp: event.timestamp,
+        agent: event.agent.clone(),
+        model: event.model.clone(),
+        action: event.action.clone(),
+        raw_tokens: event.raw_tokens as u64,
+        sent_tokens: event.sent_tokens as u64,
+        saved_tokens: event.saved_tokens as u64,
+        est_usd_saved: DashboardSnapshot::estimate_usd_saved_for_model(
+            event.saved_tokens as u64,
+            event.model.as_deref(),
+        ),
+    }
+}
+
+pub fn append_event_to_history_file(path: &Path, event: &ReadEvent) {
+    if event.dry_run || event.action == ReadAction::CompactionReset {
+        return;
+    }
+    let rec = history_record_from_event(event);
+    append_history_record(path, &rec);
 }
 
 fn append_history_record(path: &Path, rec: &HistoryRecord) {

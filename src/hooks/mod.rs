@@ -127,7 +127,9 @@ pub async fn run_hook(agent: &str, reset: bool, cfg: &Config) -> Result<i32, Str
             diff_preview: None,
             raw_preview: None,
         };
-        post_event_best_effort(cfg, &event).await;
+        if !post_event_best_effort(cfg, &event).await {
+            crate::ledger::append_event_to_history_file(&Config::history_path(), &event);
+        }
         emit_allow(agent);
         return Ok(0);
     }
@@ -304,7 +306,9 @@ pub async fn run_hook(agent: &str, reset: bool, cfg: &Config) -> Result<i32, Str
         diff_preview: replacement_opt.clone(),
         raw_preview: None,
     };
-    post_event_best_effort(cfg, &event).await;
+    if !post_event_best_effort(cfg, &event).await {
+        crate::ledger::append_event_to_history_file(&Config::history_path(), &event);
+    }
 
     if cfg.dry_run {
         emit_allow(agent);
@@ -582,14 +586,15 @@ fn save_hook_state(state: &HookSessionFile) -> Result<(), String> {
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
-async fn post_event_best_effort(cfg: &Config, event: &ReadEvent) {
+async fn post_event_best_effort(cfg: &Config, event: &ReadEvent) -> bool {
     let url = format!("{}/_diffread/api/hook-event", cfg.base_url());
     if let Ok(client) = reqwest::Client::builder()
         .timeout(Duration::from_millis(500))
         .build()
     {
-        let _ = client.post(url).json(event).send().await;
+        return matches!(client.post(url).json(event).send().await, Ok(r) if r.status().is_success());
     }
+    false
 }
 
 #[cfg(test)]
