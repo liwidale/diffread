@@ -1,0 +1,53 @@
+[package]
+name = "diffread"
+version = "0.1.0"
+edition = "2024"
+authors = ["Liwidale"]
+description = "KV-cache-safe diff deduplicator for local file reads across coding agents."
+license = "MIT"
+repository = "https://github.com/liwidale/diffread"
+keywords = ["llm", "proxy", "diff", "kv-cache", "coding-agent"]
+categories = ["command-line-utilities", "development-tools", "network-programming"]
+
+[[bin]]
+name = "diffread"
+path = "src/main.rs"
+
+[dependencies]
+axum = { version = "0.8", features = ["http1", "http2", "json", "query", "tokio"] }
+bytes = "1"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4.5", features = ["derive", "env"] }
+console = "0.15"
+dashmap = "6"
+dialoguer = "0.11"
+dirs = "6"
+futures-util = "0.3"
+hex = "0.4"
+http = "1"
+http-body-util = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+similar = { version = "2.7", features = ["inline"] }
+tokio = { version = "1", features = ["full"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+toml_edit = "0.22"
+tower-http = { version = "0.6", features = ["cors"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[target.'cfg(windows)'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "stream", "gzip", "brotli", "deflate", "json"] }
+
+[target.'cfg(not(windows))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "gzip", "brotli", "deflate", "json"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = 3

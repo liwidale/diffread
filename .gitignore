@@ -1,0 +1,21 @@
+# Build artifacts
+/target/
+**/*.rs.bk
+*.pdb
+
+# Local runtime state
+.diffread/
+*.log
+.env
+.env.*
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Prompt isolation
+AGENTS.md
+CLAUDE.md
+tone/

@@ -1,0 +1,175 @@
+<h1 align="center">DiffRead</h1>
+
+<p align="center">
+  KV-cache-safe diff deduplicator for local file reads across coding agents.
+</p>
+
+<p align="center">
+  <a href="https://github.com/liwidale/diffread/actions/workflows/ci.yml"><img src="https://shieldcn.dev/github/ci/liwidale/diffread.svg?color=0a0a0a&labelTextColor=8f8f8f&valueColor=ffffff&logoColor=a87855" alt="CI"></a>
+  <img src="https://shieldcn.dev/badge/stack-Rust-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff&logoColor=a87855" alt="Rust">
+  <img src="https://shieldcn.dev/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff&logoColor=a87855" alt="Platform">
+  <a href="LICENSE"><img src="https://shieldcn.dev/github/license/liwidale/diffread.svg?color=0a0a0a&labelTextColor=8f8f8f&valueColor=ffffff&logoColor=a87855" alt="License"></a>
+</p>
+
+Coding agents re-read the same source files across turns after running formatters, linters, tests or branch switches. Each repeated read injects thousands of duplicate tokens into the prompt and pushes sessions toward compaction. DiffRead sits locally between your coding agent and its model API, replacing repeated reads with a compact unchanged stub or a line-numbered unified diff while keeping every prior turn byte-identical so the provider KV cache stays intact.
+
+## Contents
+
+- [Installation](#installation)
+- [What you get](#what-you-get)
+- [Usage](#usage)
+- [Configuration](#configuration)
+- [How it works](#how-it-works)
+- [Building from source](#building-from-source)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Installation
+
+Install the binary directly with Cargo (Rust 1.85+):
+
+```bash
+cargo install --git https://github.com/liwidale/diffread
+```
+
+Prebuilt archives for Linux, macOS and Windows are published on GitHub Releases when tags are cut.
+
+## What you get
+
+- **KV-cache-safe append-only substitutions.** DiffRead freezes every stub and unified diff in a per-session ledger keyed by `tool_use_id`, reproducing historical turns byte-for-byte on every subsequent request so prompt prefixes never invalidate.
+- **Line-numbered unified diffs for edited files.** When Prettier, ESLint, git checkout or a manual edit touches a few lines of a 1,000-line file, DiffRead strips agent line-number prefixes before diffing and returns only the changed hunks with updated line numbers and line-shift notes.
+- **Automatic compaction and subagent isolation.** DiffRead detects `/compact` and history rewind directly from active tool call IDs in each request, resetting dropped baselines without blind TTL timers and isolating subagent contexts automatically.
+- **Support for 16 coding agents over one local binary.** Routes Anthropic Messages, OpenAI Responses, OpenAI Chat Completions and Google Gemini APIs through a zero-buffering streaming proxy, plus native stdin/stdout hooks for Cursor, Claude Code, GitHub Copilot, Factory Droid and Cline.
+- **Built-in guardrails against model confusion.** Skips short or binary files, falls back to full content when a diff exceeds 38% of file size and triggers a loop breaker if an agent re-reads the exact same unchanged hash immediately after a stub or diff.
+- **Live web inspector and A/B benchmark.** Inspect intercepted reads, prefix stability, real API cache hit counters and unified diffs at `/_diffread`, or run `diffread bench` to verify savings and zero KV prefix breaks locally.
+
+## Usage
+
+### Wrap any single agent session
+
+Run an agent behind an ephemeral local proxy without editing any config files:
+
+```bash
+diffread -- claude
+diffread -- codex
+diffread -- opencode
+diffread -- deepseek
+```
+
+DiffRead binds a free localhost port, injects the routed provider environment variables into the child process, prints the live inspector URL and outputs a token summary when the session exits.
+
+### Run a persistent multi-agent daemon
+
+Start one background proxy that serves all agents simultaneously on `127.0.0.1:4789`:
+
+```bash
+diffread proxy
+```
+
+Open `http://127.0.0.1:4789/_diffread` to view live token savings, prefix timeline bars and diff payloads. Query current metrics from another terminal with `diffread stats`.
+
+### Configure agents automatically
+
+Use the interactive selector to configure installed agents or target specific ones non-interactively:
+
+```bash
+diffread setup
+diffread setup cursor
+diffread setup claude-code
+diffread setup --all --non-interactive
+diffread setup cursor --uninstall
+```
+
+List all 16 supported agents, transport modes and detection status:
+
+```bash
+diffread agents
+```
+
+| Agent | Surfaces | Mode | Primary route |
+| --- | --- | --- | --- |
+| `claude-code` | CLI + IDE + Desktop | Proxy + hook | `ANTHROPIC_BASE_URL=http://127.0.0.1:4789/anthropic` |
+| `opencode` | CLI + Desktop | Proxy | `ANTHROPIC_BASE_URL=http://127.0.0.1:4789/anthropic` |
+| `codex` | CLI + IDE + Desktop | Proxy | `OPENAI_BASE_URL=http://127.0.0.1:4789/openai/v1` |
+| `antigravity` | CLI + IDE | Proxy | `GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:4789/gemini` |
+| `github-copilot` | CLI + IDE | Proxy + hook | `OPENAI_BASE_URL=http://127.0.0.1:4789/copilot` |
+| `factory-droid` | CLI + IDE | Proxy + hook | `ANTHROPIC_BASE_URL=http://127.0.0.1:4789/anthropic` |
+| `pi` | CLI | Proxy | `ANTHROPIC_BASE_URL=http://127.0.0.1:4789/anthropic` |
+| `oh-my-pi` | CLI | Proxy | `ANTHROPIC_BASE_URL=http://127.0.0.1:4789/anthropic` |
+| `cline` | CLI + IDE | Proxy + hook | `ANTHROPIC_BASE_URL=http://127.0.0.1:4789/anthropic` |
+| `cursor` | CLI + IDE | Hook + BYOK proxy | `~/.cursor/hooks.json` (`beforeReadFile`) |
+| `grok-build` | CLI | Proxy | `XAI_BASE_URL=http://127.0.0.1:4789/xai/v1` |
+| `kilo-code` | CLI + IDE | Proxy | `OPENROUTER_BASE_URL=http://127.0.0.1:4789/openrouter/v1` |
+| `amp` | CLI | Proxy | `ANTHROPIC_BASE_URL=http://127.0.0.1:4789/anthropic` |
+| `kimi-code` | CLI | Proxy | `KIMI_BASE_URL=http://127.0.0.1:4789/moonshot/v1` |
+| `zcode` | CLI + Desktop | Proxy | `ZAI_BASE_URL=http://127.0.0.1:4789/zai/v4` |
+| `deepseek` | CLI | Proxy | `DEEPSEEK_BASE_URL=http://127.0.0.1:4789/deepseek/v1` |
+
+### Benchmark and trace replay
+
+Run the deterministic 6-read benchmark on a 1,000-line TypeScript component or on any local file:
+
+```bash
+diffread bench
+diffread bench --file src/app.ts --reads 6 --json
+diffread replay session.jsonl
+```
+
+## Configuration
+
+DiffRead works with zero configuration. To customize defaults, create `~/.diffread/config.toml`:
+
+```toml
+bind = "127.0.0.1"
+port = 4789
+dry_run = false
+min_lines = 35
+min_bytes = 1024
+max_diff_ratio = 0.38
+context_lines = 3
+loop_breaker_turns = 2
+
+[upstreams]
+anthropic = "https://api.anthropic.com"
+openai = "https://api.openai.com"
+gemini = "https://generativelanguage.googleapis.com"
+xai = "https://api.x.ai"
+deepseek = "https://api.deepseek.com"
+moonshot = "https://api.moonshot.ai"
+zai = "https://api.z.ai/api/paas"
+openrouter = "https://openrouter.ai/api"
+copilot = "https://api.githubcopilot.com"
+```
+
+Environment overrides are supported via `DIFFREAD_BIND`, `DIFFREAD_PORT`, `DIFFREAD_DRY_RUN`, `DIFFREAD_MIN_LINES`, `DIFFREAD_MAX_DIFF_RATIO` and `DIFFREAD_UPSTREAM_<PROVIDER>`.
+
+## How it works
+
+1. **Route resolution.** Incoming requests are routed by path prefix (`/anthropic`, `/openai`, `/gemini`, `/xai`, `/deepseek`, `/moonshot`, `/zai`, `/openrouter`, `/copilot`) or protocol auto-detection with zero upstream TLS MITM.
+2. **Session fingerprinting.** Each request is mapped to a session key derived from its system prompt and first user message, isolating parallel sessions and subagents automatically.
+3. **Compaction detection.** Active tool call IDs in the request are compared against cached baseline call IDs. Dropped baselines are evicted immediately so post-compaction reads pass through cleanly.
+4. **Frozen replay and delta generation.** Historical tool results replay their exact frozen substitution from `SubstitutionLedger` so prior prompt bytes never drift. Newly appended file reads are stripped of `cat -n` or pipe line numbers, compared against the baseline with Patience diff and replaced with a stub or unified diff when within guardrails.
+5. **Streaming telemetry.** Provider SSE responses stream directly to the agent without buffering while a background tap extracts `cache_read_input_tokens`, `cached_tokens`, `prompt_cache_hit_tokens` or `cachedContentTokenCount`.
+
+## Building from source
+
+```bash
+git clone https://github.com/liwidale/diffread.git
+cd diffread
+cargo test --all-targets
+cargo build --release
+```
+
+The release binary is written to `target/release/diffread` (`target/release/diffread.exe` on Windows).
+
+## Contributing
+
+Issues and pull requests are welcome. Run `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --all-targets` before opening a pull request. Keep new protocol adapters deterministic and covered by an integration test that asserts byte-for-byte prefix stability across consecutive turns.
+
+## License
+
+[MIT](LICENSE) © 2026 Liwidale
+
+DiffRead is an independent project and is not affiliated with Anthropic, OpenAI, Google, Cursor, GitHub, xAI, DeepSeek or any other listed agent vendor.
+
+<p align="center"><sub>ゝ made by <a href="https://github.com/liwidale">liwidale</a></sub></p>

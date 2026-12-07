@@ -1,0 +1,501 @@
+use crate::agents::{
+    AGENTS, env_vars_for_run, find_agent, install_agent, is_agent_installed, uninstall_agent,
+};
+use crate::config::Config;
+use crate::hooks::run_hook;
+use crate::ledger::SessionLedger;
+use crate::proxy::{ProxyState, bind_listener, serve};
+use crate::replay::{replay_trace_file, run_benchmark};
+use clap::{Parser, Subcommand};
+use console::{Term, style};
+use dialoguer::MultiSelect;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::time::Duration;
+use tokio::process::Command;
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "diffread",
+    version,
+    about = "KV-cache-safe diff deduplicator for local file reads across coding agents."
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Option<Commands>,
+
+    /// Shorthand: run an agent command directly after `--` (e.g. `diffread -- claude`).
+    #[arg(last = true)]
+    pub trailing: Vec<String>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum Commands {
+    /// Start an ephemeral local proxy and launch an agent with routed environment variables.
+    Run {
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        cmd: Vec<String>,
+    },
+    /// Run the persistent multi-agent local proxy and live web inspector.
+    Proxy {
+        #[arg(long)]
+        bind: Option<String>,
+        #[arg(long)]
+        port: Option<u16>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Configure proxy or hook integration for supported coding agents.
+    Setup {
+        /// Specific agent id or command name (omit for interactive selector).
+        agent: Option<String>,
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        uninstall: bool,
+        #[arg(long)]
+        non_interactive: bool,
+    },
+    /// List all 16 supported coding agents, transport modes and detection status.
+    Agents {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Execute stdin/stdout hook mode for Cursor, Claude Code, Copilot, Factory Droid or Cline.
+    Hook { agent: String },
+    /// Run a deterministic A/B benchmark proving token savings and zero KV-cache breaks.
+    Bench {
+        #[arg(long)]
+        file: Option<PathBuf>,
+        #[arg(long, default_value_t = 6)]
+        reads: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Replay a recorded JSONL API trace to measure savings and verify KV-cache prefix stability.
+    Replay {
+        trace: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Query live statistics from a running DiffRead proxy daemon.
+    Stats {
+        #[arg(long)]
+        port: Option<u16>,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+pub async fn execute() -> i32 {
+    let cli = Cli::parse();
+    let cfg = Config::load();
+
+    let result = match cli.command {
+        Some(Commands::Run { dry_run, port, cmd }) => run_wrapped(cfg, dry_run, port, cmd).await,
+        Some(Commands::Proxy {
+            bind,
+            port,
+            dry_run,
+        }) => run_proxy(cfg, bind, port, dry_run).await,
+        Some(Commands::Setup {
+            agent,
+            all,
+            uninstall,
+            non_interactive,
+        }) => run_setup(&cfg, agent, all, uninstall, non_interactive),
+        Some(Commands::Agents { json }) => run_agents_list(&cfg, json),
+        Some(Commands::Hook { agent }) => run_hook(&agent, &cfg).await,
+        Some(Commands::Bench { file, reads, json }) => run_bench(&cfg, file, reads, json),
+        Some(Commands::Replay { trace, json }) => run_replay(&cfg, trace, json),
+        Some(Commands::Stats { port, json }) => run_stats(&cfg, port, json).await,
+        None if !cli.trailing.is_empty() => run_wrapped(cfg, false, 0, cli.trailing).await,
+        None => {
+            eprintln!(
+                "error: no command specified — run `diffread --help` or `diffread -- claude`"
+            );
+            return 2;
+        }
+    };
+
+    match result {
+        Ok(code) => code,
+        Err(msg) => {
+            eprintln!("error: {msg}");
+            1
+        }
+    }
+}
+
+async fn run_proxy(
+    mut cfg: Config,
+    bind: Option<String>,
+    port: Option<u16>,
+    dry_run: bool,
+) -> Result<i32, String> {
+    if let Some(b) = bind {
+        cfg.bind = b;
+    }
+    if let Some(p) = port {
+        cfg.port = p;
+    }
+    if dry_run {
+        cfg.dry_run = true;
+    }
+
+    let ledger = SessionLedger::new(cfg.clone());
+    let state = ProxyState::new(cfg.clone(), ledger)?;
+    let (listener, local) = bind_listener(&cfg.bind, cfg.port)
+        .await
+        .map_err(|e| format!("{e} — choose another port with `--port`"))?;
+
+    let base = format!("http://{local}");
+    println!("DiffRead proxy listening on {base}");
+    println!("Live inspector: {base}/_diffread");
+    println!(
+        "Routes: /anthropic  /openai/v1  /gemini  /xai/v1  /deepseek/v1  /moonshot/v1  /zai/v4  /openrouter/v1"
+    );
+    if cfg.dry_run {
+        println!("Mode: dry-run (observing only, request payloads unchanged)");
+    }
+
+    serve(listener, state).await?;
+    Ok(0)
+}
+
+async fn run_wrapped(
+    mut cfg: Config,
+    dry_run: bool,
+    port: u16,
+    cmd: Vec<String>,
+) -> Result<i32, String> {
+    let Some((program, args)) = cmd.split_first() else {
+        return Err("missing target command — pass a command like `diffread -- claude`".into());
+    };
+
+    if dry_run {
+        cfg.dry_run = true;
+    }
+    cfg.port = port;
+
+    let ledger = SessionLedger::new(cfg.clone());
+    let state = ProxyState::new(cfg.clone(), ledger.clone())?;
+    let (listener, local) = bind_listener(&cfg.bind, cfg.port)
+        .await
+        .map_err(|e| format!("{e} — retry with `--port 0`"))?;
+
+    let proxy_base = format!("http://{local}");
+    let env_map = env_vars_for_run(program, &proxy_base);
+
+    let server_handle = tokio::spawn(async move {
+        let _ = serve(listener, state).await;
+    });
+
+    eprintln!(
+        "{} listening on {} · inspector: {}/_diffread",
+        style("DiffRead").bold(),
+        proxy_base,
+        proxy_base
+    );
+
+    let mut child_cmd = Command::new(program);
+    child_cmd
+        .args(args)
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit());
+    for (k, v) in env_map {
+        child_cmd.env(k, v);
+    }
+
+    let status = child_cmd.status().await.map_err(|e| {
+        format!("could not launch `{program}` ({e}) — verify it is installed and on PATH")
+    })?;
+
+    server_handle.abort();
+
+    let snap = ledger.snapshot();
+    if snap.total_reads > 0 {
+        eprintln!(
+            "\nDiffRead summary: {} reads ({} deduped: {} diffs, {} stubs) · saved {} tok ({:.1}%) · KV breaks: {}",
+            snap.total_reads,
+            snap.total_deduped,
+            snap.diffs_served,
+            snap.stubs_served,
+            snap.total_saved_tokens,
+            snap.savings_percent,
+            snap.kv_prefix_breaks,
+        );
+    }
+
+    Ok(status.code().unwrap_or(0))
+}
+
+fn run_setup(
+    cfg: &Config,
+    agent: Option<String>,
+    all: bool,
+    uninstall: bool,
+    non_interactive: bool,
+) -> Result<i32, String> {
+    let selected: Vec<&crate::agents::AgentSpec> = if all {
+        AGENTS.iter().collect()
+    } else if let Some(name) = agent {
+        let spec = find_agent(&name).ok_or_else(|| {
+            format!("unknown agent `{name}` — run `diffread agents` to list valid identifiers")
+        })?;
+        vec![spec]
+    } else if non_interactive || !Term::stdout().is_term() {
+        let detected: Vec<_> = AGENTS.iter().filter(|a| is_agent_installed(a)).collect();
+        if detected.is_empty() {
+            return Err(
+                "no installed agents detected — specify an agent name or pass `--all`".into(),
+            );
+        }
+        detected
+    } else {
+        let items: Vec<String> = AGENTS
+            .iter()
+            .map(|a| {
+                let mark = if is_agent_installed(a) {
+                    "installed"
+                } else {
+                    "not found"
+                };
+                format!(
+                    "{:<16} {:<20} {:<18} [{}]",
+                    a.display_name,
+                    a.surfaces,
+                    a.mode.label(),
+                    mark
+                )
+            })
+            .collect();
+        let defaults: Vec<bool> = AGENTS.iter().map(is_agent_installed).collect();
+
+        let prompt = if uninstall {
+            "Select agents to remove DiffRead integration from"
+        } else {
+            "Select agents to configure with DiffRead"
+        };
+        let picks = MultiSelect::new()
+            .with_prompt(prompt)
+            .items(&items)
+            .defaults(&defaults)
+            .interact()
+            .map_err(|e| format!("interactive selection failed: {e}"))?;
+
+        if picks.is_empty() {
+            println!("No agents selected.");
+            return Ok(0);
+        }
+        picks.into_iter().map(|i| &AGENTS[i]).collect()
+    };
+
+    for spec in selected {
+        let res = if uninstall {
+            uninstall_agent(spec)?
+        } else {
+            install_agent(spec, cfg)?
+        };
+        let loc = res
+            .path
+            .map(|p| format!(" ({})", p.display()))
+            .unwrap_or_default();
+        println!("  {:<15} {}{}", res.agent_id, res.summary, loc);
+    }
+
+    if !uninstall {
+        println!(
+            "\nStart the local proxy with `diffread proxy` or wrap a single run with `diffread -- <agent>`."
+        );
+    }
+    Ok(0)
+}
+
+fn run_agents_list(cfg: &Config, as_json: bool) -> Result<i32, String> {
+    if as_json {
+        let rows: Vec<serde_json::Value> = AGENTS
+            .iter()
+            .map(|a| {
+                serde_json::json!({
+                    "id": a.id,
+                    "name": a.display_name,
+                    "surfaces": a.surfaces,
+                    "mode": a.mode.label(),
+                    "installed": is_agent_installed(a),
+                    "default_provider": a.default_provider,
+                    "env": a.env_mappings.iter().map(|(k, s)| (*k, format!("{}{}", cfg.base_url(), s))).collect::<std::collections::BTreeMap<_, _>>(),
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&rows).map_err(|e| e.to_string())?
+        );
+        return Ok(0);
+    }
+
+    println!(
+        "{:<16} {:<20} {:<18} {:<10} PRIMARY ROUTE",
+        "ID", "SURFACES", "MODE", "STATUS"
+    );
+    println!("{}", "-".repeat(90));
+    for a in AGENTS {
+        let status = if is_agent_installed(a) {
+            "detected"
+        } else {
+            "available"
+        };
+        let route = a
+            .env_mappings
+            .first()
+            .map(|(k, s)| format!("{k}={}{s}", cfg.base_url()))
+            .unwrap_or_default();
+        println!(
+            "{:<16} {:<20} {:<18} {:<10} {}",
+            a.id,
+            a.surfaces,
+            a.mode.label(),
+            status,
+            route
+        );
+    }
+    Ok(0)
+}
+
+fn run_bench(
+    cfg: &Config,
+    file: Option<PathBuf>,
+    reads: usize,
+    as_json: bool,
+) -> Result<i32, String> {
+    let report = run_benchmark(file.as_deref(), reads, cfg)?;
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+        );
+        return Ok(0);
+    }
+
+    println!(
+        "DiffRead A/B benchmark: {} ({} lines, {} reads)\n",
+        report.file_label, report.line_count, report.total_turns
+    );
+    println!(
+        "{:<6} {:<38} {:<10} {:>10} {:>10} {:>6}",
+        "TURN", "SCENARIO", "ACTION", "RAW TOK", "SENT TOK", "KV"
+    );
+    println!("{}", "-".repeat(86));
+    for t in &report.turns {
+        println!(
+            "#{:<5} {:<38} {:<10} {:>10} {:>10} {:>6}",
+            t.turn,
+            t.label,
+            t.action,
+            t.raw_read_tokens,
+            t.sent_read_tokens,
+            if t.kv_prefix_intact { "OK" } else { "BREAK" }
+        );
+    }
+    println!("{}", "-".repeat(86));
+    println!(
+        "Cumulative read tokens:  {} raw -> {} with DiffRead (saved {} tok, {:.1}%)",
+        report.cumulative_raw_tokens,
+        report.cumulative_sent_tokens,
+        report.saved_tokens,
+        report.savings_percent
+    );
+    println!(
+        "Context runway:          {:.2}x · KV verified turns: {} · KV prefix breaks: {} · Est. saved: ${:.4}",
+        report.runway_multiplier,
+        report.kv_verified_turns,
+        report.kv_prefix_breaks,
+        report.est_usd_saved
+    );
+    Ok(0)
+}
+
+fn run_replay(cfg: &Config, trace: PathBuf, as_json: bool) -> Result<i32, String> {
+    let snap = replay_trace_file(&trace, cfg)?;
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&snap).map_err(|e| e.to_string())?
+        );
+        return Ok(0);
+    }
+    println!("Replay summary for {}", trace.display());
+    println!(
+        "Reads: {} total ({} deduped: {} diffs, {} stubs)",
+        snap.total_reads, snap.total_deduped, snap.diffs_served, snap.stubs_served
+    );
+    println!(
+        "Tokens: {} raw -> {} sent (saved {} tok, {:.1}%)",
+        snap.total_raw_tokens,
+        snap.total_sent_tokens,
+        snap.total_saved_tokens,
+        snap.savings_percent
+    );
+    println!(
+        "KV cache: {} verified turns, {} prefix breaks, {} compaction resets",
+        snap.kv_verified_turns, snap.kv_prefix_breaks, snap.compaction_resets
+    );
+    Ok(0)
+}
+
+async fn run_stats(cfg: &Config, port: Option<u16>, as_json: bool) -> Result<i32, String> {
+    let p = port.unwrap_or(cfg.port);
+    let url = format!("http://{}:{p}/_diffread/api/state", cfg.bind);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client.get(&url).send().await.map_err(|_| {
+        format!("no DiffRead proxy responding at {url} — start it with `diffread proxy`")
+    })?;
+    let snap: crate::telemetry::DashboardSnapshot = resp
+        .json()
+        .await
+        .map_err(|e| format!("failed to parse stats response: {e}"))?;
+
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&snap).map_err(|e| e.to_string())?
+        );
+        return Ok(0);
+    }
+
+    println!("DiffRead live stats ({url})");
+    println!(
+        "Reads:   {} total ({} deduped: {} diffs, {} stubs)",
+        snap.total_reads, snap.total_deduped, snap.diffs_served, snap.stubs_served
+    );
+    println!(
+        "Tokens:  {} raw -> {} sent (saved {} tok, {:.1}%)",
+        snap.total_raw_tokens,
+        snap.total_sent_tokens,
+        snap.total_saved_tokens,
+        snap.savings_percent
+    );
+    println!(
+        "KV:      {:.1}% hit · {} verified turns · {} breaks · {} compaction resets",
+        snap.kv_cache_hit_percent,
+        snap.kv_verified_turns,
+        snap.kv_prefix_breaks,
+        snap.compaction_resets
+    );
+    println!(
+        "Runway:  {:.2}x · Est. saved: ${:.4} · Sessions: {}",
+        snap.runway_multiplier,
+        snap.est_usd_saved,
+        snap.sessions.len()
+    );
+    Ok(0)
+}

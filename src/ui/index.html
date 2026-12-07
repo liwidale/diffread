@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DiffRead Inspector</title>
+  <style>
+    :root {
+      --bg: #0b0d10;
+      --surface: #12161c;
+      --surface-alt: #161b22;
+      --border: #1f252e;
+      --border-strong: #2d3644;
+      --text: #e5e7eb;
+      --muted: #8b949e;
+      --green: #22c55e;
+      --green-dim: rgba(34, 197, 94, 0.14);
+      --amber: #f59e0b;
+      --amber-dim: rgba(245, 158, 11, 0.14);
+      --red: #ef4444;
+      --red-dim: rgba(239, 68, 68, 0.14);
+      --blue: #60a5fa;
+      --blue-dim: rgba(96, 165, 250, 0.14);
+      --mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 1.45;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .mono {
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    header {
+      height: 52px;
+      padding: 0 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--surface);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      border: 1px solid var(--border-strong);
+      border-radius: 5px;
+      display: grid;
+      place-items: center;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--amber);
+      background: var(--bg);
+    }
+
+    .brand h1 {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      font-size: 11px;
+      color: var(--muted);
+      background: var(--bg);
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+    }
+
+    .dot.offline { background: var(--red); }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    button {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: 5px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-family: var(--sans);
+      cursor: pointer;
+      transition: border-color 120ms ease, background 120ms ease;
+    }
+
+    button:hover {
+      border-color: var(--muted);
+      background: var(--surface-alt);
+    }
+
+    main {
+      flex: 1;
+      padding: 16px 20px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      max-width: 1600px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 14px 16px;
+    }
+
+    .kpi-label {
+      color: var(--muted);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 6px;
+    }
+
+    .kpi-value {
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .kpi-sub {
+      margin-top: 4px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .accent-green { color: var(--green); }
+    .accent-amber { color: var(--amber); }
+    .accent-red { color: var(--red); }
+
+    .timeline-card {
+      padding: 12px 16px;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+      gap: 12px;
+    }
+
+    .section-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      letter-spacing: 0.01em;
+    }
+
+    .legend {
+      display: flex;
+      gap: 14px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .swatch {
+      width: 9px;
+      height: 9px;
+      border-radius: 2px;
+      display: inline-block;
+    }
+
+    .timeline-track {
+      display: flex;
+      align-items: stretch;
+      gap: 3px;
+      height: 28px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 4px;
+      overflow-x: auto;
+    }
+
+    .seg {
+      border-radius: 2px;
+      min-width: 8px;
+      height: 100%;
+      transition: opacity 120ms ease;
+    }
+
+    .seg.full { background: var(--green); opacity: 0.85; }
+    .seg.diff { background: var(--amber); }
+    .seg.stub { background: var(--blue); }
+    .seg.passthrough { background: #4b5563; }
+    .seg.compaction_reset { background: var(--red); }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 12px;
+      flex: 1;
+      min-height: 440px;
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .panel-head {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--surface-alt);
+    }
+
+    .filters {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .pill {
+      padding: 2px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
+      font-size: 11px;
+      color: var(--muted);
+      background: var(--bg);
+      cursor: pointer;
+    }
+
+    .pill.active {
+      color: var(--text);
+      border-color: var(--amber);
+      background: var(--amber-dim);
+    }
+
+    .table-wrap {
+      overflow-y: auto;
+      flex: 1;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    th {
+      text-align: left;
+      padding: 8px 12px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--muted);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      background: var(--surface);
+    }
+
+    td {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+
+    tbody tr {
+      cursor: pointer;
+    }
+
+    tbody tr:hover {
+      background: var(--surface-alt);
+    }
+
+    tbody tr.selected {
+      background: rgba(245, 158, 11, 0.08);
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 500;
+      font-family: var(--mono);
+    }
+
+    .badge.diff { background: var(--amber-dim); color: var(--amber); }
+    .badge.stub { background: var(--blue-dim); color: var(--blue); }
+    .badge.full { background: var(--green-dim); color: var(--green); }
+    .badge.passthrough { background: rgba(139, 148, 158, 0.14); color: var(--muted); }
+    .badge.compaction_reset { background: var(--red-dim); color: var(--red); }
+
+    .path-cell {
+      max-width: 240px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .inspector-body {
+      padding: 12px 14px;
+      overflow-y: auto;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 10px;
+      font-size: 12px;
+    }
+
+    .meta-key { color: var(--muted); font-size: 11px; }
+
+    .code-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 10px 12px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      line-height: 1.5;
+      overflow-x: auto;
+      white-space: pre;
+      flex: 1;
+    }
+
+    .diff-add { color: var(--green); }
+    .diff-del { color: var(--red); }
+    .diff-hunk { color: var(--amber); }
+    .diff-meta { color: var(--blue); }
+
+    .empty {
+      padding: 36px 20px;
+      text-align: center;
+      color: var(--muted);
+    }
+
+    @media (max-width: 1024px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .workspace { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-mark">DR</div>
+      <h1>DiffRead Inspector</h1>
+      <span class="status-pill mono" id="conn-pill">
+        <span class="dot" id="conn-dot"></span>
+        <span id="conn-text">live</span>
+      </span>
+    </div>
+    <div class="header-actions">
+      <button id="lang-btn" type="button">EN / RU</button>
+      <button id="export-btn" type="button" data-i18n="export">Export JSON</button>
+      <button id="reset-btn" type="button" data-i18n="reset">Reset</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="kpi-grid">
+      <div class="card">
+        <div class="kpi-label" data-i18n="kpi_saved">Tokens saved</div>
+        <div class="kpi-value mono accent-green" id="kpi-saved">0</div>
+        <div class="kpi-sub mono" id="kpi-saved-sub">0.0% across 0 reads</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label" data-i18n="kpi_kv">KV cache integrity</div>
+        <div class="kpi-value mono" id="kpi-kv">100.0%</div>
+        <div class="kpi-sub mono" id="kpi-kv-sub">0 prefix breaks</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label" data-i18n="kpi_runway">Context runway</div>
+        <div class="kpi-value mono accent-amber" id="kpi-runway">1.00x</div>
+        <div class="kpi-sub mono" id="kpi-runway-sub">0 diffs · 0 stubs</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label" data-i18n="kpi_cost">Estimated savings</div>
+        <div class="kpi-value mono" id="kpi-cost">$0.000</div>
+        <div class="kpi-sub mono" id="kpi-cost-sub">0 active sessions</div>
+      </div>
+    </section>
+
+    <section class="card timeline-card">
+      <div class="section-head">
+        <div class="section-title" data-i18n="timeline_title">Prefix timeline (width scaled by sent tokens)</div>
+        <div class="legend">
+          <span class="legend-item"><span class="swatch" style="background:var(--green)"></span><span data-i18n="leg_full">Baseline full</span></span>
+          <span class="legend-item"><span class="swatch" style="background:var(--amber)"></span><span data-i18n="leg_diff">Unified diff</span></span>
+          <span class="legend-item"><span class="swatch" style="background:var(--blue)"></span><span data-i18n="leg_stub">Unchanged stub</span></span>
+          <span class="legend-item"><span class="swatch" style="background:var(--red)"></span><span data-i18n="leg_compact">Compaction reset</span></span>
+        </div>
+      </div>
+      <div class="timeline-track" id="timeline-track"></div>
+    </section>
+
+    <section class="workspace">
+      <div class="panel">
+        <div class="panel-head">
+          <div class="section-title" data-i18n="stream_title">Intercepted file reads</div>
+          <div class="filters" id="agent-filters"></div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Turn</th>
+                <th data-i18n="col_agent">Agent</th>
+                <th data-i18n="col_file">File</th>
+                <th data-i18n="col_action">Action</th>
+                <th data-i18n="col_tokens">Raw -&gt; Sent</th>
+                <th>KV</th>
+              </tr>
+            </thead>
+            <tbody id="events-tbody"></tbody>
+          </table>
+          <div class="empty" id="empty-state" data-i18n="empty">
+            Waiting for agent file reads. Launch an agent with diffread -- claude or diffread -- codex.
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div class="section-title" data-i18n="inspector_title">Payload inspector</div>
+          <div class="filters">
+            <span class="pill active" id="tab-sent" data-i18n="tab_sent">Sent payload</span>
+            <span class="pill" id="tab-raw" data-i18n="tab_raw">Original preview</span>
+          </div>
+        </div>
+        <div class="inspector-body" id="inspector-body">
+          <div class="empty" data-i18n="select_row">Select a read event on the left to inspect its diff and metadata.</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const DICT = {
+      en: {
+        export: "Export JSON",
+        reset: "Reset",
+        kpi_saved: "Tokens saved",
+        kpi_kv: "KV cache integrity",
+        kpi_runway: "Context runway",
+        kpi_cost: "Estimated savings",
+        timeline_title: "Prefix timeline (width scaled by sent tokens)",
+        leg_full: "Baseline full",
+        leg_diff: "Unified diff",
+        leg_stub: "Unchanged stub",
+        leg_compact: "Compaction reset",
+        stream_title: "Intercepted file reads",
+        col_agent: "Agent",
+        col_file: "File",
+        col_action: "Action",
+        col_tokens: "Raw -> Sent",
+        empty: "Waiting for agent file reads. Launch an agent with diffread -- claude or diffread -- codex.",
+        inspector_title: "Payload inspector",
+        tab_sent: "Sent payload",
+        tab_raw: "Original preview",
+        select_row: "Select a read event on the left to inspect its diff and metadata."
+      },
+      ru: {
+        export: "Экспорт JSON",
+        reset: "Сброс",
+        kpi_saved: "Сэкономлено токенов",
+        kpi_kv: "Целостность KV-кэша",
+        kpi_runway: "Запас контекста",
+        kpi_cost: "Оценка экономии",
+        timeline_title: "Шкала префикса (ширина пропорциональна отправленным токенам)",
+        leg_full: "Базовое чтение",
+        leg_diff: "Unified diff",
+        leg_stub: "Без изменений",
+        leg_compact: "Сброс компактизацией",
+        stream_title: "Перехваченные чтения файлов",
+        col_agent: "Агент",
+        col_file: "Файл",
+        col_action: "Действие",
+        col_tokens: "Было -> Стало",
+        empty: "Ожидание чтений файлов. Запустите агента командой diffread -- claude или diffread -- codex.",
+        inspector_title: "Инспектор полезной нагрузки",
+        tab_sent: "Отправленный diff",
+        tab_raw: "Исходный фрагмент",
+        select_row: "Выберите событие чтения слева, чтобы посмотреть diff и метаданные."
+      }
+    };
+
+    let lang = "en";
+    let snapshot = null;
+    let selectedEventId = null;
+    let activeAgent = "all";
+    let inspectorTab = "sent";
+
+    function fmtNum(n) {
+      return Number(n || 0).toLocaleString("en-US");
+    }
+
+    function escapeHtml(s) {
+      return String(s || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+    }
+
+    function applyI18n() {
+      const table = DICT[lang];
+      document.querySelectorAll("[data-i18n]").forEach((el) => {
+        const key = el.getAttribute("data-i18n");
+        if (table[key]) el.textContent = table[key];
+      });
+    }
+
+    function formatDiffHtml(text) {
+      return escapeHtml(text)
+        .split("\n")
+        .map((line) => {
+          if (line.startsWith("+") && !line.startsWith("+++")) return `<span class="diff-add">${line}</span>`;
+          if (line.startsWith("-") && !line.startsWith("---")) return `<span class="diff-del">${line}</span>`;
+          if (line.startsWith("@@")) return `<span class="diff-hunk">${line}</span>`;
+          if (line.startsWith("[DiffRead:")) return `<span class="diff-meta">${line}</span>`;
+          return line;
+        })
+        .join("\n");
+    }
+
+    function render() {
+      if (!snapshot) return;
+
+      document.getElementById("kpi-saved").textContent = fmtNum(snapshot.total_saved_tokens);
+      document.getElementById("kpi-saved-sub").textContent =
+        `${snapshot.savings_percent.toFixed(1)}% across ${fmtNum(snapshot.total_reads)} reads`;
+
+      const kvEl = document.getElementById("kpi-kv");
+      kvEl.textContent = `${snapshot.kv_cache_hit_percent.toFixed(1)}%`;
+      kvEl.className = "kpi-value mono " + (snapshot.kv_prefix_breaks === 0 ? "accent-green" : "accent-red");
+      document.getElementById("kpi-kv-sub").textContent =
+        `${fmtNum(snapshot.kv_prefix_breaks)} prefix breaks · ${fmtNum(snapshot.kv_verified_turns)} verified`;
+
+      document.getElementById("kpi-runway").textContent = `${snapshot.runway_multiplier.toFixed(2)}x`;
+      document.getElementById("kpi-runway-sub").textContent =
+        `${fmtNum(snapshot.diffs_served)} diffs · ${fmtNum(snapshot.stubs_served)} stubs`;
+
+      document.getElementById("kpi-cost").textContent = `$${snapshot.est_usd_saved.toFixed(3)}`;
+      document.getElementById("kpi-cost-sub").textContent =
+        `${snapshot.sessions.length} sessions · ${fmtNum(snapshot.compaction_resets)} resets`;
+
+      const track = document.getElementById("timeline-track");
+      track.innerHTML = "";
+      const maxTok = Math.max(1, ...snapshot.timeline.map((s) => s.raw_tokens));
+      snapshot.timeline.forEach((seg) => {
+        const el = document.createElement("div");
+        el.className = `seg ${seg.action}`;
+        const widthPx = Math.max(8, Math.round((seg.sent_tokens / maxTok) * 90));
+        el.style.width = `${widthPx}px`;
+        el.title = `Turn #${seg.turn} · ${seg.action} · ${seg.raw_tokens} -> ${seg.sent_tokens} tok`;
+        track.appendChild(el);
+      });
+
+      const agents = ["all", ...new Set(snapshot.recent_events.map((e) => e.agent))];
+      const filterWrap = document.getElementById("agent-filters");
+      filterWrap.innerHTML = "";
+      agents.forEach((a) => {
+        const pill = document.createElement("span");
+        pill.className = `pill ${activeAgent === a ? "active" : ""}`;
+        pill.textContent = a;
+        pill.onclick = () => { activeAgent = a; render(); };
+        filterWrap.appendChild(pill);
+      });
+
+      const events = snapshot.recent_events.filter((e) => activeAgent === "all" || e.agent === activeAgent);
+      const tbody = document.getElementById("events-tbody");
+      const empty = document.getElementById("empty-state");
+      tbody.innerHTML = "";
+
+      if (events.length === 0) {
+        empty.style.display = "block";
+      } else {
+        empty.style.display = "none";
+        if (!selectedEventId || !events.some((e) => e.id === selectedEventId)) {
+          selectedEventId = events[0].id;
+        }
+        events.forEach((ev) => {
+          const tr = document.createElement("tr");
+          if (ev.id === selectedEventId) tr.className = "selected";
+          const actionLabel = ev.action === "diff"
+            ? `diff +${ev.lines_added}/-${ev.lines_removed}`
+            : ev.action;
+          const pct = ev.raw_tokens > 0 ? Math.round((ev.saved_tokens / ev.raw_tokens) * 100) : 0;
+          tr.innerHTML = `
+            <td class="mono">#${ev.turn_index}</td>
+            <td class="mono">${escapeHtml(ev.agent)}</td>
+            <td class="mono path-cell" title="${escapeHtml(ev.file_path)}">${escapeHtml(ev.file_path)}</td>
+            <td><span class="badge ${ev.action}">${escapeHtml(actionLabel)}</span></td>
+            <td class="mono">${fmtNum(ev.raw_tokens)} -&gt; ${fmtNum(ev.sent_tokens)} ${pct > 0 ? `(-${pct}%)` : ""}</td>
+            <td class="mono ${ev.kv_preserved ? "accent-green" : "accent-red"}">${ev.kv_preserved ? "OK" : "BRK"}</td>
+          `;
+          tr.onclick = () => { selectedEventId = ev.id; render(); };
+          tbody.appendChild(tr);
+        });
+      }
+
+      renderInspector(events.find((e) => e.id === selectedEventId));
+    }
+
+    function renderInspector(ev) {
+      const box = document.getElementById("inspector-body");
+      if (!ev) {
+        box.innerHTML = `<div class="empty">${escapeHtml(DICT[lang].select_row)}</div>`;
+        return;
+      }
+      const codeContent = inspectorTab === "sent"
+        ? (ev.diff_preview || ev.raw_preview || "Full file sent as baseline.")
+        : (ev.raw_preview || "No preview stored.");
+
+      box.innerHTML = `
+        <div class="meta-grid mono">
+          <div><div class="meta-key">File</div>${escapeHtml(ev.file_path)}</div>
+          <div><div class="meta-key">Session</div>${escapeHtml(ev.session_id)}</div>
+          <div><div class="meta-key">Tool / Protocol</div>${escapeHtml(ev.source_tool)} (${escapeHtml(ev.protocol)})</div>
+          <div><div class="meta-key">Decision</div>${escapeHtml(ev.reason)}</div>
+          <div><div class="meta-key">Size (bytes)</div>${fmtNum(ev.raw_bytes)} -&gt; ${fmtNum(ev.sent_bytes)}</div>
+          <div><div class="meta-key">Tokens saved</div>${fmtNum(ev.saved_tokens)} tok</div>
+        </div>
+        <div class="code-box">${inspectorTab === "sent" ? formatDiffHtml(codeContent) : escapeHtml(codeContent)}</div>
+      `;
+    }
+
+    async function fetchState() {
+      try {
+        const res = await fetch("/_diffread/api/state");
+        if (!res.ok) return;
+        snapshot = await res.json();
+        render();
+      } catch (_) {}
+    }
+
+    function connectStream() {
+      const dot = document.getElementById("conn-dot");
+      const txt = document.getElementById("conn-text");
+      const es = new EventSource("/_diffread/api/events");
+      es.onopen = () => { dot.classList.remove("offline"); txt.textContent = "live"; };
+      es.addEventListener("read", () => { fetchState(); });
+      es.onerror = () => {
+        dot.classList.add("offline");
+        txt.textContent = "reconnecting";
+      };
+    }
+
+    document.getElementById("lang-btn").onclick = () => {
+      lang = lang === "en" ? "ru" : "en";
+      applyI18n();
+      render();
+    };
+
+    document.getElementById("tab-sent").onclick = () => {
+      inspectorTab = "sent";
+      document.getElementById("tab-sent").classList.add("active");
+      document.getElementById("tab-raw").classList.remove("active");
+      render();
+    };
+
+    document.getElementById("tab-raw").onclick = () => {
+      inspectorTab = "raw";
+      document.getElementById("tab-raw").classList.add("active");
+      document.getElementById("tab-sent").classList.remove("active");
+      render();
+    };
+
+    document.getElementById("reset-btn").onclick = async () => {
+      await fetch("/_diffread/api/reset", { method: "POST" });
+      selectedEventId = null;
+      await fetchState();
+    };
+
+    document.getElementById("export-btn").onclick = () => {
+      if (!snapshot) return;
+      const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `diffread-report-${Date.now()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+
+    applyI18n();
+    fetchState();
+    connectStream();
+    setInterval(fetchState, 4000);
+  </script>
+</body>
+</html>
