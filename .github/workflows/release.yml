@@ -26,6 +26,11 @@ jobs:
             asset_os: macos
             asset_arch: arm64
             ext: tar.gz
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset_os: macos
+            asset_arch: x64
+            ext: tar.gz
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             asset_os: windows

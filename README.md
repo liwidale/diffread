@@ -26,13 +26,23 @@ Coding agents re-read the same source files across turns after running formatter
 
 ## Installation
 
-Install the binary directly with Cargo (Rust 1.85+):
+**macOS / Linux:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/liwidale/diffread/main/install.sh | bash
+```
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/liwidale/diffread/main/install.ps1 | iex
+```
+
+**Cargo (from source, Rust 1.85+):**
 
 ```bash
 cargo install --git https://github.com/liwidale/diffread
 ```
-
-Prebuilt archives for Linux, macOS and Windows are published on GitHub Releases when tags are cut.
 
 ## What you get
 
@@ -44,6 +54,16 @@ Prebuilt archives for Linux, macOS and Windows are published on GitHub Releases 
 - **Live web inspector and A/B benchmark.** Inspect intercepted reads, prefix stability, real API cache hit counters and unified diffs at `/_diffread`, or run `diffread bench` to verify savings and zero KV prefix breaks locally.
 
 ## Usage
+
+### Interactive control center
+
+Run `diffread` with no arguments to open the arrow-key menu:
+
+```bash
+diffread
+```
+
+From the menu you can configure any of the 16 CLI, IDE and Desktop agents, start or install the background login service, launch a wrapped agent session, edit thresholds in `~/.diffread/config.toml`, open the live web inspector or run the A/B token benchmark without memorizing flags.
 
 ### Wrap any single agent session
 

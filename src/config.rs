@@ -143,6 +143,38 @@ impl Config {
     pub fn base_url(&self) -> String {
         format!("http://{}:{}", self.bind, self.port)
     }
+
+    pub fn save(&self) -> Result<PathBuf, String> {
+        let dir = Self::data_dir();
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
+        let path = Self::config_path();
+        let mut out = format!(
+            "bind = \"{}\"\n\
+             port = {}\n\
+             dry_run = {}\n\
+             min_lines = {}\n\
+             min_bytes = {}\n\
+             max_diff_ratio = {:.2}\n\
+             context_lines = {}\n\
+             loop_breaker_turns = {}\n\n\
+             [upstreams]\n",
+            self.bind,
+            self.port,
+            self.dry_run,
+            self.min_lines,
+            self.min_bytes,
+            self.max_diff_ratio,
+            self.context_lines,
+            self.loop_breaker_turns,
+        );
+        for (k, v) in &self.upstreams {
+            out.push_str(&format!("{k} = \"{v}\"\n"));
+        }
+        std::fs::write(&path, out)
+            .map_err(|e| format!("failed to write {}: {e}", path.display()))?;
+        Ok(path)
+    }
 }
 
 fn parse_toml_config(raw: &str) -> Result<Config, String> {

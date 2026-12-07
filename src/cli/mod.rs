@@ -1,3 +1,5 @@
+pub mod interactive;
+
 use crate::agents::{
     AGENTS, collect_gui_env_vars, env_vars_for_run, find_agent, has_desktop_or_ide_surface,
     install_agent, is_agent_installed, uninstall_agent,
@@ -11,6 +13,7 @@ use crate::service;
 use clap::{Parser, Subcommand, ValueEnum};
 use console::{Term, style};
 use dialoguer::{Confirm, MultiSelect};
+use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
@@ -156,9 +159,12 @@ pub async fn execute() -> i32 {
         Some(Commands::Replay { trace, json }) => run_replay(&cfg, trace, json),
         Some(Commands::Stats { port, json }) => run_stats(&cfg, port, json).await,
         None if !cli.trailing.is_empty() => run_wrapped(cfg, false, 0, cli.trailing).await,
+        None if Term::stdout().is_term() && std::io::stdin().is_terminal() => {
+            interactive::run_interactive_hub(cfg).await
+        }
         None => {
             eprintln!(
-                "error: no command specified — run `diffread --help` or `diffread -- claude`"
+                "error: interactive menu requires a terminal — pass a subcommand or run `diffread --help`"
             );
             return 2;
         }
@@ -209,7 +215,7 @@ async fn run_proxy(
     Ok(0)
 }
 
-async fn run_wrapped(
+pub(crate) async fn run_wrapped(
     mut cfg: Config,
     dry_run: bool,
     port: u16,
@@ -440,7 +446,7 @@ async fn run_setup(
     Ok(0)
 }
 
-fn run_agents_list(cfg: &Config, as_json: bool) -> Result<i32, String> {
+pub(crate) fn run_agents_list(cfg: &Config, as_json: bool) -> Result<i32, String> {
     if as_json {
         let rows: Vec<serde_json::Value> = AGENTS
             .iter()
@@ -491,7 +497,7 @@ fn run_agents_list(cfg: &Config, as_json: bool) -> Result<i32, String> {
     Ok(0)
 }
 
-fn run_bench(
+pub(crate) fn run_bench(
     cfg: &Config,
     file: Option<PathBuf>,
     reads: usize,
