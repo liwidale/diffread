@@ -354,6 +354,14 @@ pub struct SetupResult {
 
 pub fn install_agent(spec: &AgentSpec, cfg: &Config) -> Result<SetupResult, String> {
     let home = dirs::home_dir().ok_or_else(|| "could not resolve home directory".to_string())?;
+    install_agent_in_home(spec, cfg, &home)
+}
+
+pub fn install_agent_in_home(
+    spec: &AgentSpec,
+    cfg: &Config,
+    home: &Path,
+) -> Result<SetupResult, String> {
     let exe = current_diffread_command();
     let base = cfg.base_url();
 
@@ -369,7 +377,7 @@ pub fn install_agent(spec: &AgentSpec, cfg: &Config) -> Result<SetupResult, Stri
             write_json_with_backup(&path, &root)?;
             Ok(SetupResult {
                 agent_id: spec.id.into(),
-                summary: "installed beforeReadFile hook".into(),
+                summary: "installed beforeReadFile hook (CLI + IDE)".into(),
                 path: Some(path),
             })
         }
@@ -385,16 +393,67 @@ pub fn install_agent(spec: &AgentSpec, cfg: &Config) -> Result<SetupResult, Stri
             write_json_with_backup(&path, &root)?;
             Ok(SetupResult {
                 agent_id: spec.id.into(),
-                summary: format!("configured ANTHROPIC_BASE_URL={base}/anthropic"),
+                summary: format!(
+                    "configured ANTHROPIC_BASE_URL={base}/anthropic (CLI + IDE + Desktop)"
+                ),
+                path: Some(path),
+            })
+        }
+        "opencode" => {
+            let path = home.join(".config").join("opencode").join("opencode.json");
+            let mut root = read_json_or_empty(&path)?;
+            let obj = ensure_object(&mut root);
+            let providers = ensure_object(obj.entry("provider").or_insert_with(|| json!({})));
+            for (prov_key, suffix) in [
+                ("anthropic", "/anthropic"),
+                ("openai", "/openai/v1"),
+                ("google", "/gemini"),
+            ] {
+                let prov_obj =
+                    ensure_object(providers.entry(prov_key).or_insert_with(|| json!({})));
+                let opts = ensure_object(prov_obj.entry("options").or_insert_with(|| json!({})));
+                opts.insert("baseURL".into(), Value::String(format!("{base}{suffix}")));
+            }
+            write_json_with_backup(&path, &root)?;
+            Ok(SetupResult {
+                agent_id: spec.id.into(),
+                summary: "patched provider baseURLs in opencode.json (CLI + Desktop)".into(),
                 path: Some(path),
             })
         }
         "codex" => {
             let path = home.join(".codex").join("config.toml");
-            install_codex_provider(&path, &base)?;
+            let state_dir = home.join(".diffread");
+            install_codex_provider(&path, &state_dir, &base)?;
             Ok(SetupResult {
                 agent_id: spec.id.into(),
-                summary: format!("added [model_providers.diffread] ({base}/openai/v1)"),
+                summary: format!(
+                    "activated [model_providers.diffread] ({base}/openai/v1) for CLI + IDE + Desktop"
+                ),
+                path: Some(path),
+            })
+        }
+        "zcode" => {
+            let path = home.join(".zcode").join("settings.json");
+            let mut root = read_json_or_empty(&path)?;
+            let obj = ensure_object(&mut root);
+            let env = ensure_object(obj.entry("env").or_insert_with(|| json!({})));
+            env.insert(
+                "ZAI_BASE_URL".into(),
+                Value::String(format!("{base}/zai/v4")),
+            );
+            env.insert(
+                "OPENAI_BASE_URL".into(),
+                Value::String(format!("{base}/zai/v4")),
+            );
+            env.insert(
+                "ANTHROPIC_BASE_URL".into(),
+                Value::String(format!("{base}/zai/anthropic")),
+            );
+            write_json_with_backup(&path, &root)?;
+            Ok(SetupResult {
+                agent_id: spec.id.into(),
+                summary: "configured ZCode env routes in settings.json (CLI + Desktop)".into(),
                 path: Some(path),
             })
         }
@@ -408,7 +467,7 @@ pub fn install_agent(spec: &AgentSpec, cfg: &Config) -> Result<SetupResult, Stri
             write_json_with_backup(&path, &root)?;
             Ok(SetupResult {
                 agent_id: spec.id.into(),
-                summary: "installed PreToolUse Read hook".into(),
+                summary: "installed PreToolUse Read hook (CLI + IDE)".into(),
                 path: Some(path),
             })
         }
@@ -423,7 +482,7 @@ pub fn install_agent(spec: &AgentSpec, cfg: &Config) -> Result<SetupResult, Stri
             write_json_with_backup(&path, &root)?;
             Ok(SetupResult {
                 agent_id: spec.id.into(),
-                summary: "installed preToolUse hook".into(),
+                summary: "installed preToolUse hook (CLI + IDE)".into(),
                 path: Some(path),
             })
         }
@@ -436,7 +495,7 @@ pub fn install_agent(spec: &AgentSpec, cfg: &Config) -> Result<SetupResult, Stri
                 "hookCommand": format!("{exe} hook cline"),
             });
             write_json_with_backup(&path, &payload)?;
-            write_env_profiles(cfg)?;
+            write_env_profiles_in_dir(&home.join(".diffread"), cfg)?;
             Ok(SetupResult {
                 agent_id: spec.id.into(),
                 summary: "wrote proxy endpoints and updated shell profiles".into(),
@@ -444,7 +503,7 @@ pub fn install_agent(spec: &AgentSpec, cfg: &Config) -> Result<SetupResult, Stri
             })
         }
         _ => {
-            let env_path = write_env_profiles(cfg)?;
+            let env_path = write_env_profiles_in_dir(&home.join(".diffread"), cfg)?;
             let pairs: Vec<String> = spec
                 .env_mappings
                 .iter()
@@ -461,7 +520,10 @@ pub fn install_agent(spec: &AgentSpec, cfg: &Config) -> Result<SetupResult, Stri
 
 pub fn uninstall_agent(spec: &AgentSpec) -> Result<SetupResult, String> {
     let home = dirs::home_dir().ok_or_else(|| "could not resolve home directory".to_string())?;
+    uninstall_agent_in_home(spec, &home)
+}
 
+pub fn uninstall_agent_in_home(spec: &AgentSpec, home: &Path) -> Result<SetupResult, String> {
     match spec.id {
         "cursor" => {
             let path = home.join(".cursor").join("hooks.json");
@@ -480,14 +542,7 @@ pub fn uninstall_agent(spec: &AgentSpec) -> Result<SetupResult, String> {
             let path = home.join(".claude").join("settings.json");
             if path.exists() {
                 let mut root = read_json_or_empty(&path)?;
-                if let Some(env) = root.get_mut("env").and_then(Value::as_object_mut)
-                    && env
-                        .get("ANTHROPIC_BASE_URL")
-                        .and_then(Value::as_str)
-                        .is_some_and(|u| u.contains("127.0.0.1") || u.contains("localhost"))
-                {
-                    env.remove("ANTHROPIC_BASE_URL");
-                }
+                remove_local_env_keys(&mut root, &["ANTHROPIC_BASE_URL"]);
                 remove_diffread_hooks(&mut root);
                 write_json_with_backup(&path, &root)?;
             }
@@ -497,25 +552,54 @@ pub fn uninstall_agent(spec: &AgentSpec) -> Result<SetupResult, String> {
                 path: Some(path),
             })
         }
-        "codex" => {
-            let path = home.join(".codex").join("config.toml");
+        "opencode" => {
+            let path = home.join(".config").join("opencode").join("opencode.json");
             if path.exists() {
-                let raw = std::fs::read_to_string(&path)
-                    .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-                if let Ok(mut doc) = raw.parse::<toml_edit::DocumentMut>() {
-                    if let Some(providers) = doc
-                        .get_mut("model_providers")
-                        .and_then(|i| i.as_table_mut())
-                    {
-                        providers.remove("diffread");
+                let mut root = read_json_or_empty(&path)?;
+                if let Some(providers) = root.get_mut("provider").and_then(Value::as_object_mut) {
+                    for (_, prov_val) in providers.iter_mut() {
+                        if let Some(opts) =
+                            prov_val.get_mut("options").and_then(Value::as_object_mut)
+                            && opts
+                                .get("baseURL")
+                                .and_then(Value::as_str)
+                                .is_some_and(is_local_proxy_url)
+                        {
+                            opts.remove("baseURL");
+                        }
                     }
-                    std::fs::write(&path, doc.to_string())
-                        .map_err(|e| format!("failed to write {}: {e}", path.display()))?;
                 }
+                write_json_with_backup(&path, &root)?;
             }
             Ok(SetupResult {
                 agent_id: spec.id.into(),
-                summary: "removed [model_providers.diffread] from Codex config".into(),
+                summary: "removed DiffRead baseURL overrides from OpenCode".into(),
+                path: Some(path),
+            })
+        }
+        "codex" => {
+            let path = home.join(".codex").join("config.toml");
+            let state_dir = home.join(".diffread");
+            uninstall_codex_provider(&path, &state_dir)?;
+            Ok(SetupResult {
+                agent_id: spec.id.into(),
+                summary: "removed [model_providers.diffread] and restored previous provider".into(),
+                path: Some(path),
+            })
+        }
+        "zcode" => {
+            let path = home.join(".zcode").join("settings.json");
+            if path.exists() {
+                let mut root = read_json_or_empty(&path)?;
+                remove_local_env_keys(
+                    &mut root,
+                    &["ZAI_BASE_URL", "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL"],
+                );
+                write_json_with_backup(&path, &root)?;
+            }
+            Ok(SetupResult {
+                agent_id: spec.id.into(),
+                summary: "removed DiffRead env routes from ZCode".into(),
                 path: Some(path),
             })
         }
@@ -546,7 +630,7 @@ pub fn uninstall_agent(spec: &AgentSpec) -> Result<SetupResult, String> {
             })
         }
         _ => {
-            let data = Config::data_dir();
+            let data = home.join(".diffread");
             for file in ["env.sh", "env.ps1"] {
                 let p = data.join(file);
                 if p.exists() {
@@ -562,10 +646,28 @@ pub fn uninstall_agent(spec: &AgentSpec) -> Result<SetupResult, String> {
     }
 }
 
+pub fn has_desktop_or_ide_surface(spec: &AgentSpec) -> bool {
+    spec.surfaces.contains("Desktop") || spec.surfaces.contains("IDE")
+}
+
+pub fn collect_gui_env_vars(specs: &[&AgentSpec], cfg: &Config) -> BTreeMap<String, String> {
+    let base = cfg.base_url();
+    let mut vars = BTreeMap::new();
+    for spec in specs {
+        for (k, suffix) in spec.env_mappings {
+            vars.entry((*k).to_string())
+                .or_insert_with(|| format!("{base}{suffix}"));
+        }
+    }
+    vars
+}
+
 pub fn write_env_profiles(cfg: &Config) -> Result<PathBuf, String> {
-    let dir = Config::data_dir();
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
+    write_env_profiles_in_dir(&Config::data_dir(), cfg)
+}
+
+fn write_env_profiles_in_dir(dir: &Path, cfg: &Config) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
     let base = cfg.base_url();
 
     let sh_path = dir.join("env.sh");
@@ -619,7 +721,7 @@ fn current_diffread_command() -> String {
         .unwrap_or_else(|| "diffread".into())
 }
 
-fn install_codex_provider(path: &Path, base: &str) -> Result<(), String> {
+fn install_codex_provider(path: &Path, state_dir: &Path, base: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
@@ -629,6 +731,15 @@ fn install_codex_provider(path: &Path, base: &str) -> Result<(), String> {
         .parse()
         .map_err(|e: toml_edit::TomlError| format!("invalid TOML in {}: {e}", path.display()))?;
 
+    let prev_file = state_dir.join("codex-prev-provider.txt");
+    if let Some(prev) = doc.get("model_provider").and_then(|v| v.as_str())
+        && prev != "diffread"
+    {
+        let _ = std::fs::create_dir_all(state_dir);
+        let _ = std::fs::write(&prev_file, prev);
+    }
+
+    doc["model_provider"] = toml_edit::value("diffread");
     if !doc.contains_key("model_providers") {
         doc["model_providers"] = toml_edit::Item::Table(toml_edit::Table::new());
     }
@@ -647,6 +758,54 @@ fn install_codex_provider(path: &Path, base: &str) -> Result<(), String> {
     }
     std::fs::write(path, doc.to_string())
         .map_err(|e| format!("failed to write {}: {e}", path.display()))
+}
+
+fn uninstall_codex_provider(path: &Path, state_dir: &Path) -> Result<(), String> {
+    if !path.exists() {
+        return Ok(());
+    }
+    let raw = std::fs::read_to_string(path)
+        .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    if let Ok(mut doc) = raw.parse::<toml_edit::DocumentMut>() {
+        if doc.get("model_provider").and_then(|v| v.as_str()) == Some("diffread") {
+            let prev_file = state_dir.join("codex-prev-provider.txt");
+            if let Ok(prev) = std::fs::read_to_string(&prev_file)
+                && !prev.trim().is_empty()
+            {
+                doc["model_provider"] = toml_edit::value(prev.trim());
+            } else {
+                doc.remove("model_provider");
+            }
+            let _ = std::fs::remove_file(prev_file);
+        }
+        if let Some(providers) = doc
+            .get_mut("model_providers")
+            .and_then(|i| i.as_table_mut())
+        {
+            providers.remove("diffread");
+        }
+        std::fs::write(path, doc.to_string())
+            .map_err(|e| format!("failed to write {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn is_local_proxy_url(url: &str) -> bool {
+    url.contains("127.0.0.1") || url.contains("localhost")
+}
+
+fn remove_local_env_keys(root: &mut Value, keys: &[&str]) {
+    if let Some(env) = root.get_mut("env").and_then(Value::as_object_mut) {
+        for key in keys {
+            if env
+                .get(*key)
+                .and_then(Value::as_str)
+                .is_some_and(is_local_proxy_url)
+            {
+                env.remove(*key);
+            }
+        }
+    }
 }
 
 fn read_json_or_empty(path: &Path) -> Result<Value, String> {
@@ -730,4 +889,115 @@ fn write_json_with_backup(path: &Path, val: &Value) -> Result<(), String> {
         serde_json::to_string_pretty(val).map_err(|e| format!("failed to serialize JSON: {e}"))?;
     std::fs::write(path, format!("{pretty}\n"))
         .map_err(|e| format!("failed to write {}: {e}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opencode_desktop_install_and_clean_uninstall() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = Config::default();
+        let spec = find_agent("opencode").unwrap();
+
+        let oc_dir = tmp.path().join(".config").join("opencode");
+        std::fs::create_dir_all(&oc_dir).unwrap();
+        let oc_file = oc_dir.join("opencode.json");
+        std::fs::write(
+            &oc_file,
+            r#"{"theme":"dark","provider":{"anthropic":{"options":{"apiKey":"sk-keep"}}}}"#,
+        )
+        .unwrap();
+
+        install_agent_in_home(spec, &cfg, tmp.path()).unwrap();
+        let installed: Value =
+            serde_json::from_str(&std::fs::read_to_string(&oc_file).unwrap()).unwrap();
+        assert_eq!(installed["theme"], "dark");
+        assert_eq!(
+            installed["provider"]["anthropic"]["options"]["apiKey"],
+            "sk-keep"
+        );
+        assert_eq!(
+            installed["provider"]["anthropic"]["options"]["baseURL"],
+            "http://127.0.0.1:4789/anthropic"
+        );
+        assert_eq!(
+            installed["provider"]["openai"]["options"]["baseURL"],
+            "http://127.0.0.1:4789/openai/v1"
+        );
+
+        uninstall_agent_in_home(spec, tmp.path()).unwrap();
+        let cleaned: Value =
+            serde_json::from_str(&std::fs::read_to_string(&oc_file).unwrap()).unwrap();
+        assert_eq!(
+            cleaned["provider"]["anthropic"]["options"]["apiKey"],
+            "sk-keep"
+        );
+        assert!(
+            cleaned["provider"]["anthropic"]["options"]
+                .get("baseURL")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn codex_desktop_activates_and_restores_previous_provider() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = Config::default();
+        let spec = find_agent("codex").unwrap();
+
+        let codex_dir = tmp.path().join(".codex");
+        std::fs::create_dir_all(&codex_dir).unwrap();
+        let codex_file = codex_dir.join("config.toml");
+        std::fs::write(
+            &codex_file,
+            "model = \"gpt-5-codex\"\nmodel_provider = \"openai\"\n",
+        )
+        .unwrap();
+
+        install_agent_in_home(spec, &cfg, tmp.path()).unwrap();
+        let installed = std::fs::read_to_string(&codex_file).unwrap();
+        assert!(installed.contains("model_provider = \"diffread\""));
+        assert!(installed.contains("[model_providers.diffread]"));
+
+        uninstall_agent_in_home(spec, tmp.path()).unwrap();
+        let restored = std::fs::read_to_string(&codex_file).unwrap();
+        assert!(restored.contains("model_provider = \"openai\""));
+        assert!(!restored.contains("[model_providers.diffread]"));
+    }
+
+    #[test]
+    fn zcode_and_cursor_desktop_roundtrip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = Config::default();
+
+        let zcode = find_agent("zcode").unwrap();
+        install_agent_in_home(zcode, &cfg, tmp.path()).unwrap();
+        let z_path = tmp.path().join(".zcode").join("settings.json");
+        let z_val: Value =
+            serde_json::from_str(&std::fs::read_to_string(&z_path).unwrap()).unwrap();
+        assert_eq!(z_val["env"]["ZAI_BASE_URL"], "http://127.0.0.1:4789/zai/v4");
+        uninstall_agent_in_home(zcode, tmp.path()).unwrap();
+        let z_clean: Value =
+            serde_json::from_str(&std::fs::read_to_string(&z_path).unwrap()).unwrap();
+        assert!(z_clean["env"].get("ZAI_BASE_URL").is_none());
+
+        let cursor = find_agent("cursor").unwrap();
+        install_agent_in_home(cursor, &cfg, tmp.path()).unwrap();
+        let c_path = tmp.path().join(".cursor").join("hooks.json");
+        let c_val: Value =
+            serde_json::from_str(&std::fs::read_to_string(&c_path).unwrap()).unwrap();
+        assert_eq!(
+            c_val["hooks"]["beforeReadFile"].as_array().unwrap().len(),
+            1
+        );
+        uninstall_agent_in_home(cursor, tmp.path()).unwrap();
+        let c_clean: Value =
+            serde_json::from_str(&std::fs::read_to_string(&c_path).unwrap()).unwrap();
+        assert_eq!(
+            c_clean["hooks"]["beforeReadFile"].as_array().unwrap().len(),
+            0
+        );
+    }
 }

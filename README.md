@@ -58,27 +58,38 @@ diffread -- deepseek
 
 DiffRead binds a free localhost port, injects the routed provider environment variables into the child process, prints the live inspector URL and outputs a token summary when the session exits.
 
-### Run a persistent multi-agent daemon
+### Run a persistent multi-agent daemon or background service
 
-Start one background proxy that serves all agents simultaneously on `127.0.0.1:4789`:
+Start one local proxy in the foreground on `127.0.0.1:4789`:
 
 ```bash
 diffread proxy
+```
+
+For Desktop and IDE apps launched from your OS launcher, install the background login service (Windows Registry startup, macOS LaunchAgent or Linux systemd user unit):
+
+```bash
+diffread service install
+diffread service status
+diffread service uninstall
 ```
 
 Open `http://127.0.0.1:4789/_diffread` to view live token savings, prefix timeline bars and diff payloads. Query current metrics from another terminal with `diffread stats`.
 
 ### Configure agents automatically
 
-Use the interactive selector to configure installed agents or target specific ones non-interactively:
+Use the interactive selector to configure installed agents or target specific ones non-interactively. Native Desktop configs are patched with automatic backups for Claude Code (`~/.claude/settings.json`), OpenCode (`~/.config/opencode/opencode.json`), Codex (`~/.codex/config.toml`), ZCode (`~/.zcode/settings.json`), Cursor (`~/.cursor/hooks.json`), Factory Droid and GitHub Copilot:
 
 ```bash
 diffread setup
+diffread setup opencode --with-service
+diffread setup codex --with-service
 diffread setup cursor
-diffread setup claude-code
-diffread setup --all --non-interactive
-diffread setup cursor --uninstall
+diffread setup --all --desktop-env --with-service --non-interactive
+diffread setup opencode --uninstall
 ```
+
+Pass `--desktop-env` to also export user-level OS GUI environment variables (`HKCU\Environment` on Windows, `launchctl` on macOS, `~/.config/environment.d/90-diffread.conf` on Linux) for GUI apps that rely on environment routing.
 
 List all 16 supported agents, transport modes and detection status:
 

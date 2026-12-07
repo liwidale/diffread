@@ -7,4 +7,5 @@ pub mod ledger;
 pub mod protocol;
 pub mod proxy;
 pub mod replay;
+pub mod service;
 pub mod telemetry;

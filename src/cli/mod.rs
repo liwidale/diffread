@@ -1,14 +1,16 @@
 use crate::agents::{
-    AGENTS, env_vars_for_run, find_agent, install_agent, is_agent_installed, uninstall_agent,
+    AGENTS, collect_gui_env_vars, env_vars_for_run, find_agent, has_desktop_or_ide_surface,
+    install_agent, is_agent_installed, uninstall_agent,
 };
 use crate::config::Config;
 use crate::hooks::run_hook;
 use crate::ledger::SessionLedger;
 use crate::proxy::{ProxyState, bind_listener, serve};
 use crate::replay::{replay_trace_file, run_benchmark};
-use clap::{Parser, Subcommand};
+use crate::service;
+use clap::{Parser, Subcommand, ValueEnum};
 use console::{Term, style};
-use dialoguer::MultiSelect;
+use dialoguer::{Confirm, MultiSelect};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
@@ -59,6 +61,21 @@ pub enum Commands {
         uninstall: bool,
         #[arg(long)]
         non_interactive: bool,
+        /// Also export user-level OS GUI environment variables for Desktop apps.
+        #[arg(long)]
+        desktop_env: bool,
+        /// Install and start the background login service immediately after setup.
+        #[arg(long)]
+        with_service: bool,
+    },
+    /// Manage the background proxy service for Desktop and IDE agents.
+    Service {
+        #[arg(value_enum)]
+        action: ServiceAction,
+        #[arg(long)]
+        bind: Option<String>,
+        #[arg(long)]
+        port: Option<u16>,
     },
     /// List all 16 supported coding agents, transport modes and detection status.
     Agents {
@@ -91,6 +108,15 @@ pub enum Commands {
     },
 }
 
+#[derive(ValueEnum, Debug, Clone, Copy)]
+pub enum ServiceAction {
+    Install,
+    Uninstall,
+    Status,
+    Start,
+    Stop,
+}
+
 pub async fn execute() -> i32 {
     let cli = Cli::parse();
     let cfg = Config::load();
@@ -107,7 +133,23 @@ pub async fn execute() -> i32 {
             all,
             uninstall,
             non_interactive,
-        }) => run_setup(&cfg, agent, all, uninstall, non_interactive),
+            desktop_env,
+            with_service,
+        }) => {
+            run_setup(
+                &cfg,
+                agent,
+                all,
+                uninstall,
+                non_interactive,
+                desktop_env,
+                with_service,
+            )
+            .await
+        }
+        Some(Commands::Service { action, bind, port }) => {
+            run_service(cfg, action, bind, port).await
+        }
         Some(Commands::Agents { json }) => run_agents_list(&cfg, json),
         Some(Commands::Hook { agent }) => run_hook(&agent, &cfg).await,
         Some(Commands::Bench { file, reads, json }) => run_bench(&cfg, file, reads, json),
@@ -235,12 +277,56 @@ async fn run_wrapped(
     Ok(status.code().unwrap_or(0))
 }
 
-fn run_setup(
+async fn run_service(
+    mut cfg: Config,
+    action: ServiceAction,
+    bind: Option<String>,
+    port: Option<u16>,
+) -> Result<i32, String> {
+    if let Some(b) = bind {
+        cfg.bind = b;
+    }
+    if let Some(p) = port {
+        cfg.port = p;
+    }
+    match action {
+        ServiceAction::Install => {
+            let msg = service::install_and_start(&cfg).await?;
+            println!("{msg}");
+        }
+        ServiceAction::Uninstall => {
+            let msg = service::uninstall(&cfg)?;
+            println!("{msg}");
+        }
+        ServiceAction::Start => {
+            let msg = service::start_only(&cfg).await?;
+            println!("{msg}");
+        }
+        ServiceAction::Stop => {
+            let msg = service::stop_only()?;
+            println!("{msg}");
+        }
+        ServiceAction::Status => {
+            let st = service::status(&cfg).await;
+            println!("DiffRead service status");
+            println!("  installed: {}", st.installed);
+            println!("  running:   {}", st.running);
+            println!("  healthy:   {}", st.healthy);
+            println!("  endpoint:  {}", st.endpoint);
+            println!("  detail:    {}", st.detail);
+        }
+    }
+    Ok(0)
+}
+
+async fn run_setup(
     cfg: &Config,
     agent: Option<String>,
     all: bool,
     uninstall: bool,
     non_interactive: bool,
+    desktop_env: bool,
+    with_service: bool,
 ) -> Result<i32, String> {
     let selected: Vec<&crate::agents::AgentSpec> = if all {
         AGENTS.iter().collect()
@@ -296,7 +382,9 @@ fn run_setup(
         picks.into_iter().map(|i| &AGENTS[i]).collect()
     };
 
-    for spec in selected {
+    let has_desktop = selected.iter().any(|s| has_desktop_or_ide_surface(s));
+
+    for spec in &selected {
         let res = if uninstall {
             uninstall_agent(spec)?
         } else {
@@ -309,7 +397,42 @@ fn run_setup(
         println!("  {:<15} {}{}", res.agent_id, res.summary, loc);
     }
 
-    if !uninstall {
+    if uninstall {
+        if desktop_env {
+            let msg = service::clear_desktop_gui_env()?;
+            println!("  {:<15} {msg}", "desktop-env");
+        }
+        return Ok(0);
+    }
+
+    if desktop_env {
+        let vars = collect_gui_env_vars(&selected, cfg);
+        let msg = service::set_desktop_gui_env(&vars)?;
+        println!("  {:<15} {msg}", "desktop-env");
+    }
+
+    if with_service {
+        let msg = service::install_and_start(cfg).await?;
+        println!("  {:<15} {msg}", "service");
+    } else if has_desktop && !service::check_health(cfg).await {
+        if !non_interactive && Term::stdout().is_term() {
+            let install_now = Confirm::new()
+                .with_prompt(
+                    "Install and start the DiffRead background service so Desktop apps can connect automatically",
+                )
+                .default(true)
+                .interact()
+                .unwrap_or(false);
+            if install_now {
+                let msg = service::install_and_start(cfg).await?;
+                println!("  {:<15} {msg}", "service");
+                return Ok(0);
+            }
+        }
+        println!(
+            "\nDesktop apps need the local proxy running. Install login autostart with `diffread service install` or start manually with `diffread proxy`."
+        );
+    } else {
         println!(
             "\nStart the local proxy with `diffread proxy` or wrap a single run with `diffread -- <agent>`."
         );
