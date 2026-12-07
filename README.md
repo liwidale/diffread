@@ -44,6 +44,22 @@ irm https://raw.githubusercontent.com/liwidale/diffread/main/install.ps1 | iex
 cargo install --git https://github.com/liwidale/diffread
 ```
 
+### Uninstall
+
+Revert all configured agents, remove the background service, clear local state and delete the binary in one command:
+
+**macOS / Linux:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/liwidale/diffread/main/uninstall.sh | bash
+```
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/liwidale/diffread/main/uninstall.ps1 | iex
+```
+
 ## What you get
 
 - **KV-cache-safe append-only substitutions.** DiffRead freezes every stub and unified diff in a per-session ledger keyed by `tool_use_id`, reproducing historical turns byte-for-byte on every subsequent request so prompt prefixes never invalidate.
