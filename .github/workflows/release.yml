@@ -50,6 +50,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build binary
+        env:
+          RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
         run: cargo build --release --target ${{ matrix.target }}
 
       - name: Package archive (Unix)

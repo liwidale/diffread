@@ -25,13 +25,26 @@ function Find-DiffReadBinary {
     return $null
 }
 
+function Broadcast-EnvChange {
+    try {
+        Add-Type -Namespace DiffReadWin32 -Name Native -MemberDefinition '[DllImport("user32.dll",SetLastError=true,CharSet=CharSet.Auto)]public static extern IntPtr SendMessageTimeout(IntPtr hWnd,uint Msg,UIntPtr wParam,string lParam,uint fuFlags,uint uTimeout,out UIntPtr lpdwResult);' -ErrorAction SilentlyContinue
+        $res = [UIntPtr]::Zero
+        [DiffReadWin32.Native]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, "Environment", 2, 1000, [ref]$res) | Out-Null
+    } catch {}
+}
+
 function Remove-FromUserPath([string]$Dir) {
     $current = [Environment]::GetEnvironmentVariable("Path", "User")
     if (-not $current) { return }
-    $parts = $current -split ";" | Where-Object { $_ -ne "" -and $_.TrimEnd("\") -ne $Dir.TrimEnd("\") }
-    $next = $parts -join ";"
+    $repaired = [regex]::Replace($current, '(?<!^|;|\\\\\?\\)([A-Za-z]:\\)', ';$1')
+    $target = $Dir.TrimEnd("\")
+    $parts = @($repaired -split ";" | ForEach-Object { $_.Trim() } | Where-Object {
+        $_ -ne "" -and -not $_.TrimEnd("\").Equals($target, [System.StringComparison]::OrdinalIgnoreCase)
+    })
+    $next = ($parts -join ";")
     if ($next -ne $current) {
         [Environment]::SetEnvironmentVariable("Path", $next, "User")
+        Broadcast-EnvChange
         Write-Host "Removed $Dir from user PATH"
     }
 }

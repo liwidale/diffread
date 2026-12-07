@@ -1,4 +1,7 @@
-﻿$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Stop"
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+} catch {}
 
 $Repo = "liwidale/diffread"
 $InstallDir = if ($env:DIFFREAD_INSTALL_DIR) {
@@ -7,16 +10,39 @@ $InstallDir = if ($env:DIFFREAD_INSTALL_DIR) {
     Join-Path $env:LOCALAPPDATA "Programs\diffread"
 }
 
+function Broadcast-EnvChange {
+    try {
+        Add-Type -Namespace DiffReadWin32 -Name Native -MemberDefinition '[DllImport("user32.dll",SetLastError=true,CharSet=CharSet.Auto)]public static extern IntPtr SendMessageTimeout(IntPtr hWnd,uint Msg,UIntPtr wParam,string lParam,uint fuFlags,uint uTimeout,out UIntPtr lpdwResult);' -ErrorAction SilentlyContinue
+        $res = [UIntPtr]::Zero
+        [DiffReadWin32.Native]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, "Environment", 2, 1000, [ref]$res) | Out-Null
+    } catch {}
+}
+
 function Add-ToUserPath([string]$Dir) {
     $current = [Environment]::GetEnvironmentVariable("Path", "User")
     if (-not $current) { $current = "" }
-    $parts = $current -split ";" | Where-Object { $_ -ne "" }
-    if ($parts -notcontains $Dir) {
-        $next = ($parts + $Dir) -join ";"
+    # Repair any previously glued entry lacking a semicolon before a drive letter.
+    $repaired = [regex]::Replace($current, '(?<!^|;|\\\\\?\\)([A-Za-z]:\\)', ';$1')
+    $parts = @($repaired -split ";" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
+    $normalizedTarget = $Dir.TrimEnd("\")
+    $alreadyPresent = $false
+    foreach ($p in $parts) {
+        if ($p.TrimEnd("\").Equals($normalizedTarget, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $alreadyPresent = $true
+            break
+        }
+    }
+    if (-not $alreadyPresent) {
+        $parts = @($parts + $Dir)
+    }
+    $next = ($parts -join ";")
+    if ($next -ne $current) {
         [Environment]::SetEnvironmentVariable("Path", $next, "User")
+        Broadcast-EnvChange
         Write-Host "Added $Dir to user PATH"
     }
-    if (($env:PATH -split ";") -notcontains $Dir) {
+    $sessionParts = @($env:PATH -split ";" | ForEach-Object { $_.Trim().TrimEnd("\") })
+    if ($sessionParts -notcontains $normalizedTarget) {
         $env:PATH = "$Dir;$env:PATH"
     }
 }
@@ -36,12 +62,12 @@ if (-not $version) {
         Write-Host "No prebuilt release found yet. Installing from source via cargo..."
         & cargo install --git "https://github.com/$Repo" --locked
         if ($LASTEXITCODE -ne 0) {
-            throw "cargo install failed — verify your Rust toolchain and retry"
+            throw "cargo install failed - verify your Rust toolchain and retry"
         }
-        Write-Host "Installed diffread via cargo. Run ``diffread`` to open the interactive menu."
+        Write-Host "Installed diffread via cargo. Run diffread to open the interactive menu."
         return
     }
-    throw "No published release found and cargo is not installed — install Rust from https://rustup.rs and retry"
+    throw "No published release found and cargo is not installed - install Rust from https://rustup.rs and retry"
 }
 
 $archive = "diffread-$version-windows-x64.zip"
@@ -64,7 +90,7 @@ try {
             $expected = ($line -split "\s+")[0].ToLowerInvariant()
             $actual = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($expected -ne $actual) {
-                throw "SHA-256 verification failed for $archive — aborting install"
+                throw "SHA-256 verification failed for $archive - aborting install"
             }
         }
     } catch [System.Net.WebException] {
@@ -72,11 +98,24 @@ try {
 
     Expand-Archive -Path $zipPath -DestinationPath $tmpDir -Force
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-    Copy-Item -Path (Join-Path $tmpDir "diffread.exe") -Destination (Join-Path $InstallDir "diffread.exe") -Force
+    $destExe = Join-Path $InstallDir "diffread.exe"
+    Get-Process -Name "diffread" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Copy-Item -Path (Join-Path $tmpDir "diffread.exe") -Destination $destExe -Force
 
     Add-ToUserPath $InstallDir
-    Write-Host "Installed diffread $version to $(Join-Path $InstallDir 'diffread.exe')"
-    Write-Host "Run ``diffread`` to open the interactive control center."
+    Write-Host "Installed diffread $version to $destExe"
+
+    try {
+        $verOut = & $destExe --version 2>&1
+        if ($LASTEXITCODE -ne 0 -or -not $verOut) {
+            Write-Warning "diffread.exe was installed, but failed to execute (exit code $LASTEXITCODE)."
+        } else {
+            Write-Host "Verified: $verOut"
+        }
+    } catch {
+        Write-Warning "diffread.exe was installed, but verification failed: $_"
+    }
+    Write-Host "Run diffread in this window (or open a new terminal) to open the control center."
 } finally {
     Remove-Item -Path $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
 }
