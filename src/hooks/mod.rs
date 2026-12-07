@@ -72,10 +72,22 @@ pub async fn run_hook(agent: &str, cfg: &Config) -> Result<i32, String> {
     let payload: Value =
         serde_json::from_str(&input_str).map_err(|e| format!("invalid hook JSON payload: {e}"))?;
 
+    if payload
+        .get("error")
+        .and_then(Value::as_str)
+        .is_some_and(|e| !e.trim().is_empty())
+    {
+        emit_allow(agent);
+        return Ok(0);
+    }
+
     let conversation_id = payload
         .get("conversation_id")
+        .or_else(|| payload.get("conversationId"))
         .or_else(|| payload.get("session_id"))
+        .or_else(|| payload.get("sessionId"))
         .or_else(|| payload.get("thread_id"))
+        .or_else(|| payload.get("threadId"))
         .and_then(Value::as_str)
         .unwrap_or("default-hook-session")
         .to_string();
@@ -86,7 +98,8 @@ pub async fn run_hook(agent: &str, cfg: &Config) -> Result<i32, String> {
         limit,
         inline_content,
         source_tool,
-    }) = extract_hook_read(&payload)
+        call_id: payload_call_id,
+    }) = extract_hook_read(agent, &payload)
     else {
         emit_allow(agent);
         return Ok(0);
@@ -106,10 +119,11 @@ pub async fn run_hook(agent: &str, cfg: &Config) -> Result<i32, String> {
     let mut state = load_hook_state(&conversation_id);
     state.turns += 1;
     let turn = state.turns;
-    let call_id = format!("hook-{turn}");
+    let call_id = payload_call_id.unwrap_or_else(|| format!("hook-{turn}"));
 
     let normalized = normalize_file_output(&raw_content, offset);
-    let baseline = state.files.get(&file_path).map(BaselineSnapshot::from);
+    let state_key = format!("{file_path}#start={}", normalized.start_line);
+    let baseline = state.files.get(&state_key).map(BaselineSnapshot::from);
     let decision = evaluate_read(&file_path, &normalized, baseline.as_ref(), turn, false, cfg);
 
     let raw_tokens = estimate_tokens(&raw_content);
@@ -118,7 +132,7 @@ pub async fn run_hook(agent: &str, cfg: &Config) -> Result<i32, String> {
         DiffDecision::PassThrough { .. } => {
             if !normalized.is_binary && normalized.line_count() >= cfg.min_lines {
                 state.files.insert(
-                    file_path.clone(),
+                    state_key.clone(),
                     StoredBaseline {
                         path: file_path.clone(),
                         lines: normalized.lines.clone(),
@@ -150,7 +164,7 @@ pub async fn run_hook(agent: &str, cfg: &Config) -> Result<i32, String> {
             baseline_turn,
             ..
         } => {
-            if let Some(entry) = state.files.get_mut(&file_path) {
+            if let Some(entry) = state.files.get_mut(&state_key) {
                 entry.last_dedup_turn = Some(turn);
                 entry.last_dedup_sha256 = Some(normalized.sha256_short.clone());
             }
@@ -170,7 +184,7 @@ pub async fn run_hook(agent: &str, cfg: &Config) -> Result<i32, String> {
             removed,
             ..
         } => {
-            if let Some(entry) = state.files.get_mut(&file_path) {
+            if let Some(entry) = state.files.get_mut(&state_key) {
                 entry.last_dedup_turn = Some(turn);
                 entry.last_dedup_sha256 = Some(normalized.sha256_short.clone());
                 entry.latest_diff_sha256 = Some(normalized.sha256_short.clone());
@@ -248,9 +262,21 @@ struct HookReadRequest {
     limit: Option<usize>,
     inline_content: Option<String>,
     source_tool: String,
+    call_id: Option<String>,
 }
 
-fn extract_hook_read(payload: &Value) -> Option<HookReadRequest> {
+fn resolve_hook_path(raw: &str, payload: &Value) -> String {
+    let normalized = normalize_path(raw);
+    let p = Path::new(&normalized);
+    if !p.is_absolute()
+        && let Some(cwd) = payload.get("cwd").and_then(Value::as_str)
+    {
+        return normalize_path(&Path::new(cwd).join(p).to_string_lossy());
+    }
+    normalized
+}
+
+fn extract_hook_read(agent: &str, payload: &Value) -> Option<HookReadRequest> {
     // Cursor beforeReadFile provides file_path and optional content directly at root.
     if let Some(path) = payload.get("file_path").and_then(Value::as_str) {
         let inline_content = payload
@@ -258,7 +284,7 @@ fn extract_hook_read(payload: &Value) -> Option<HookReadRequest> {
             .and_then(Value::as_str)
             .map(String::from);
         return Some(HookReadRequest {
-            file_path: normalize_path(path),
+            file_path: resolve_hook_path(path, payload),
             offset: payload
                 .get("offset")
                 .and_then(Value::as_u64)
@@ -269,7 +295,47 @@ fn extract_hook_read(payload: &Value) -> Option<HookReadRequest> {
                 .map(|v| v as usize),
             inline_content,
             source_tool: "beforeReadFile".into(),
+            call_id: None,
         });
+    }
+
+    // Antigravity PostToolUse provides camelCase toolCall.{id,name,args}.
+    if let Some(tool_call) = payload.get("toolCall") {
+        let tool_name = tool_call.get("name").and_then(Value::as_str)?;
+        let tool_args = tool_call.get("args").unwrap_or(&Value::Null);
+        if tool_args
+            .get("ByteOffset")
+            .and_then(Value::as_u64)
+            .is_some_and(|b| b > 0)
+        {
+            return None;
+        }
+        let call_id = tool_call
+            .get("id")
+            .and_then(Value::as_str)
+            .map(String::from);
+        return match classify_tool_call(tool_name, tool_args) {
+            ToolCallKind::FileRead(target) => {
+                // Antigravity read_file caps single reads at 800 lines when EndLine is omitted.
+                let limit = if agent == "antigravity"
+                    && target.source_tool.eq_ignore_ascii_case("read_file")
+                    && target.limit.is_none()
+                {
+                    Some(800)
+                } else {
+                    target.limit
+                };
+                Some(HookReadRequest {
+                    file_path: resolve_hook_path(&target.path, payload),
+                    offset: target.offset,
+                    limit,
+                    inline_content: None,
+                    source_tool: target.source_tool,
+                    call_id,
+                })
+            }
+            _ => None,
+        };
     }
 
     let tool_name = payload
@@ -284,11 +350,12 @@ fn extract_hook_read(payload: &Value) -> Option<HookReadRequest> {
 
     match classify_tool_call(tool_name, tool_input) {
         ToolCallKind::FileRead(target) => Some(HookReadRequest {
-            file_path: target.path,
+            file_path: resolve_hook_path(&target.path, payload),
             offset: target.offset,
             limit: target.limit,
             inline_content: None,
             source_tool: target.source_tool,
+            call_id: None,
         }),
         _ => None,
     }
@@ -311,16 +378,27 @@ fn read_file_window(path: &str, offset: Option<usize>, limit: Option<usize>) -> 
 }
 
 fn emit_allow(agent: &str) {
-    let resp = match agent {
+    println!("{}", build_allow_response(agent));
+}
+
+fn build_allow_response(agent: &str) -> Value {
+    match agent {
+        "antigravity" => json!({}),
         "cursor" => json!({ "permission": "allow" }),
         "github-copilot" => json!({ "permissionDecision": "allow" }),
         _ => json!({ "continue": true }),
-    };
-    println!("{resp}");
+    }
 }
 
 fn emit_dedup_response(agent: &str, message: &str) {
-    let resp = match agent {
+    println!("{}", build_dedup_response(agent, message));
+}
+
+fn build_dedup_response(agent: &str, message: &str) -> Value {
+    match agent {
+        "antigravity" => json!({
+            "overwriteResult": message
+        }),
         "cursor" => json!({
             "permission": "deny",
             "user_message": "DiffRead served cached file delta",
@@ -334,8 +412,7 @@ fn emit_dedup_response(agent: &str, message: &str) {
             "decision": "block",
             "reason": message
         }),
-    };
-    println!("{resp}");
+    }
 }
 
 fn hook_state_path(conversation_id: &str) -> PathBuf {
@@ -371,9 +448,67 @@ fn save_hook_state(state: &HookSessionFile) -> Result<(), String> {
 async fn post_event_best_effort(cfg: &Config, event: &ReadEvent) {
     let url = format!("{}/_diffread/api/hook-event", cfg.base_url());
     if let Ok(client) = reqwest::Client::builder()
-        .timeout(Duration::from_millis(150))
+        .timeout(Duration::from_millis(500))
         .build()
     {
         let _ = client.post(url).json(event).send().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_antigravity_post_tool_use_payload_and_response() {
+        let payload = json!({
+            "conversationId": "conv-123",
+            "hookEventName": "PostToolUse",
+            "cwd": "/repo",
+            "toolCall": {
+                "id": "call-42",
+                "name": "read_file",
+                "args": {
+                    "Path": "/repo/src/main.rs",
+                    "StartLine": 1,
+                    "EndLine": 120
+                }
+            }
+        });
+
+        let req = extract_hook_read("antigravity", &payload).expect("extract antigravity read");
+        assert_eq!(req.file_path, "/repo/src/main.rs");
+        assert_eq!(req.offset, Some(1));
+        assert_eq!(req.limit, Some(120));
+        assert_eq!(req.call_id.as_deref(), Some("call-42"));
+
+        assert_eq!(build_allow_response("antigravity"), json!({}));
+        assert_eq!(
+            build_dedup_response("antigravity", "[DiffRead: unchanged]"),
+            json!({ "overwriteResult": "[DiffRead: unchanged]" })
+        );
+    }
+
+    #[test]
+    fn antigravity_default_read_caps_window_at_800_and_skips_byte_offset() {
+        let full = json!({
+            "toolCall": {
+                "id": "c1",
+                "name": "read_file",
+                "args": { "Path": "/repo/big.rs" }
+            }
+        });
+        let req = extract_hook_read("antigravity", &full).expect("extract default read");
+        assert_eq!(req.offset, None);
+        assert_eq!(req.limit, Some(800));
+
+        let byte_cont = json!({
+            "toolCall": {
+                "id": "c2",
+                "name": "read_file",
+                "args": { "Path": "/repo/big.rs", "ByteOffset": 46080 }
+            }
+        });
+        assert!(extract_hook_read("antigravity", &byte_cont).is_none());
     }
 }

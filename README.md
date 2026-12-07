@@ -57,7 +57,7 @@ Coding agents re-read the same source files across turns after running formatter
     <td align="center" width="150">
       <img src=".github/assets/agents/antigravity.png" width="48" height="48" alt="Antigravity"><br>
       <b>Antigravity</b><br>
-      <img src="https://shieldcn.dev/badge/support-CLI%20%2B%20IDE-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff" alt="CLI + IDE">
+      <img src="https://shieldcn.dev/badge/support-CLI%20%2B%20IDE%20%2B%20Desktop-0a0a0a.svg?labelTextColor=8f8f8f&valueColor=ffffff" alt="CLI + IDE + Desktop">
     </td>
     <td align="center" width="150">
       <img src=".github/assets/agents/github-copilot.png" width="48" height="48" alt="GitHub Copilot"><br>
@@ -136,7 +136,7 @@ Coding agents re-read the same source files across turns after running formatter
 | `claude-code` | CLI + Desktop | Proxy + hook | `ANTHROPIC_BASE_URL=http://127.0.0.1:4789/anthropic` |
 | `opencode` | CLI + Desktop | Proxy | `ANTHROPIC_BASE_URL=http://127.0.0.1:4789/anthropic` |
 | `codex` | CLI + IDE + Desktop | Proxy | `OPENAI_BASE_URL=http://127.0.0.1:4789/openai/v1` |
-| `antigravity` | CLI + IDE | Proxy | `GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:4789/gemini` |
+| `antigravity` | CLI + IDE + Desktop | Hook + proxy | `~/.gemini/config/hooks.json` (`PostToolUse`) |
 | `github-copilot` | CLI + IDE | Proxy + hook | `OPENAI_BASE_URL=http://127.0.0.1:4789/copilot` |
 | `factory-droid` | CLI + IDE | Proxy + hook | `ANTHROPIC_BASE_URL=http://127.0.0.1:4789/anthropic` |
 | `pi` | CLI | Proxy | `ANTHROPIC_BASE_URL=http://127.0.0.1:4789/anthropic` |

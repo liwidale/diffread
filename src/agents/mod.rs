@@ -72,8 +72,8 @@ pub const AGENTS: &[AgentSpec] = &[
     AgentSpec {
         id: "antigravity",
         display_name: "Antigravity",
-        surfaces: "CLI + IDE",
-        mode: IntegrationMode::Proxy,
+        surfaces: "CLI + IDE + Desktop",
+        mode: IntegrationMode::ProxyAndHook,
         binaries: &["agy", "antigravity"],
         default_provider: "gemini",
         env_mappings: &[
@@ -81,7 +81,7 @@ pub const AGENTS: &[AgentSpec] = &[
             ("ANTHROPIC_BASE_URL", "/anthropic"),
             ("OPENAI_BASE_URL", "/openai/v1"),
         ],
-        hook_supported: false,
+        hook_supported: true,
     },
     AgentSpec {
         id: "github-copilot",
@@ -366,6 +366,37 @@ pub fn install_agent_in_home(
     let base = cfg.base_url();
 
     match spec.id {
+        "antigravity" => {
+            let path = home.join(".gemini").join("config").join("hooks.json");
+            let mut root = read_json_or_empty(&path)?;
+            let obj = ensure_object(&mut root);
+            obj.insert(
+                "diffread".into(),
+                json!({
+                    "PostToolUse": [
+                        {
+                            "matcher": "read_file|view_file",
+                            "hooks": [
+                                {
+                                    "type": "command",
+                                    "command": format!("{exe} hook antigravity"),
+                                    "timeout": 10
+                                }
+                            ]
+                        }
+                    ]
+                }),
+            );
+            write_json_with_backup(&path, &root)?;
+            write_env_profiles_in_dir(&home.join(".diffread"), cfg)?;
+            Ok(SetupResult {
+                agent_id: spec.id.into(),
+                summary:
+                    "installed PostToolUse hook in ~/.gemini/config/hooks.json (CLI + IDE + Desktop)"
+                        .into(),
+                path: Some(path),
+            })
+        }
         "cursor" => {
             let path = home.join(".cursor").join("hooks.json");
             let mut root = read_json_or_empty(&path)?;
@@ -523,6 +554,21 @@ pub fn uninstall_agent(spec: &AgentSpec) -> Result<SetupResult, String> {
 
 pub fn uninstall_agent_in_home(spec: &AgentSpec, home: &Path) -> Result<SetupResult, String> {
     match spec.id {
+        "antigravity" => {
+            let path = home.join(".gemini").join("config").join("hooks.json");
+            if path.exists() {
+                let mut root = read_json_or_empty(&path)?;
+                if let Some(obj) = root.as_object_mut() {
+                    obj.remove("diffread");
+                }
+                write_json_with_backup(&path, &root)?;
+            }
+            Ok(SetupResult {
+                agent_id: spec.id.into(),
+                summary: "removed DiffRead hook from Antigravity hooks.json".into(),
+                path: Some(path),
+            })
+        }
         "cursor" => {
             let path = home.join(".cursor").join("hooks.json");
             if path.exists() {
@@ -657,6 +703,10 @@ pub fn is_agent_configured(spec: &AgentSpec) -> bool {
 
 pub fn is_agent_configured_in_home(spec: &AgentSpec, home: &Path) -> bool {
     match spec.id {
+        "antigravity" => file_contains(
+            &home.join(".gemini").join("config").join("hooks.json"),
+            "diffread",
+        ),
         "cursor" => file_contains(&home.join(".cursor").join("hooks.json"), "diffread"),
         "claude-code" => {
             let p = home.join(".claude").join("settings.json");
@@ -1039,5 +1089,18 @@ mod tests {
             c_clean["hooks"]["beforeReadFile"].as_array().unwrap().len(),
             0
         );
+
+        let agy = find_agent("antigravity").unwrap();
+        install_agent_in_home(agy, &cfg, tmp.path()).unwrap();
+        assert!(is_agent_configured_in_home(agy, tmp.path()));
+        let a_path = tmp.path().join(".gemini").join("config").join("hooks.json");
+        let a_val: Value =
+            serde_json::from_str(&std::fs::read_to_string(&a_path).unwrap()).unwrap();
+        assert_eq!(
+            a_val["diffread"]["PostToolUse"][0]["matcher"],
+            "read_file|view_file"
+        );
+        uninstall_agent_in_home(agy, tmp.path()).unwrap();
+        assert!(!is_agent_configured_in_home(agy, tmp.path()));
     }
 }

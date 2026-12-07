@@ -154,6 +154,7 @@ fn extract_path(input: &Value) -> Option<String> {
     let keys = [
         "file_path",
         "path",
+        "Path",
         "AbsolutePath",
         "absolute_path",
         "target_file",
